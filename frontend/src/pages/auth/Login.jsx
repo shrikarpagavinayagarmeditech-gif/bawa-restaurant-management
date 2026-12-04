@@ -1,3 +1,4 @@
+
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import React from "react";
@@ -6,21 +7,13 @@ import { loginUser } from "../../controllers/auth.controller";
 function Login() {
     const navigate = useNavigate();
 
-    const [username, setUsername] =
-        useState("");
-
-    const [password, setPassword] =
-        useState("");
-
-    const [loading, setLoading] =
-        useState(false);
-
-    const [error, setError] =
-        useState("");
+    const [username, setUsername] = useState("");
+    const [password, setPassword] = useState("");
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState("");
 
     const handleLogin = async (e) => {
         e.preventDefault();
-
         setError("");
 
         if (!username.trim()) {
@@ -41,18 +34,25 @@ function Login() {
                 password
             );
 
-            const role =
-                result.data.user.role;
+            const role = result?.data?.user?.role;
 
-            if (role === "ADMIN") {
-                navigate("/admin/dashboard");
+            if (role === "SUPER_ADMIN") {
+                navigate("/superadmin/dashboard", {
+                    replace: true,
+                });
+            } else if (role === "ADMIN") {
+                navigate("/admin/dashboard", {
+                    replace: true,
+                });
             } else if (role === "BRANCH") {
-                navigate("/branch/billing");
+                navigate("/branch/billing", {
+                    replace: true,
+                });
             } else {
                 setError("Invalid user role");
             }
         } catch (error) {
-            setError(error.message);
+            setError(error.message || "Login failed");
         } finally {
             setLoading(false);
         }
@@ -62,7 +62,7 @@ function Login() {
         <div className="login-page">
             <div className="login-card">
 
-                                <div
+                <div
                     className="login-header"
                     style={{
                         textAlign: "center",
@@ -93,9 +93,7 @@ function Login() {
                 <form onSubmit={handleLogin}>
 
                     <div className="form-group">
-                        <label>
-                            Username
-                        </label>
+                        <label>Username</label>
 
                         <input
                             type="text"
@@ -109,9 +107,7 @@ function Login() {
                     </div>
 
                     <div className="form-group">
-                        <label>
-                            Password
-                        </label>
+                        <label>Password</label>
 
                         <input
                             type="password"
@@ -134,9 +130,7 @@ function Login() {
                         type="submit"
                         disabled={loading}
                     >
-                        {loading
-                            ? "Signing in..."
-                            : "Sign In"}
+                        {loading ? "Signing in..." : "Sign In"}
                     </button>
 
                 </form>

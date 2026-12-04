@@ -1,130 +1,146 @@
 import React from "react";
 import "./ReceiptPrint.css";
 
-// File location: frontend/public/images/bawa-logo.png
-// Files inside /public are served from the site root, so no "public" in the path.
-const LOGO_SRC = "/images/bawa-logo.png";
+const LOGO_SRC = "/images/bawa_hotel_tamil_logo.jpeg";
+const money = (value) => `Rs. ${Number(value || 0).toFixed(2)}`;
 
-const money = (value) =>
-  `Rs. ${Number(value || 0).toFixed(2)}`;
+const signedRoundOff = (value) => {
+  const amount = Number(value || 0);
+  if (amount > 0) return `+${money(amount)}`;
+  if (amount < 0) return `-${money(Math.abs(amount))}`;
+  return money(0);
+};
+
+function ReceiptRow({ label, value, bold = false }) {
+  return (
+    <div className={`receipt-row${bold ? " receipt-row-bold" : ""}`}>
+      <span>{label}</span>
+      <span>{value}</span>
+    </div>
+  );
+}
 
 export default function ReceiptPrint({ receipt }) {
   if (!receipt) return null;
 
   const branch = receipt.branch || {};
   const items = Array.isArray(receipt.items) ? receipt.items : [];
+  const logoSrc = receipt.logoDataUri || LOGO_SRC;
+  const method = String(receipt.paymentMethod || "").toUpperCase();
 
   return (
     <div id="receipt-print-root">
       <div className="thermal-receipt">
-        {/* LOGO + BRANCH DETAILS */}
-        <div className="receipt-header">
-          <img className="receipt-logo" src={LOGO_SRC} alt="Bawa" />
+        <header className="receipt-header">
+          {logoSrc ? (
+            <img
+              className="receipt-logo"
+              src={logoSrc}
+              alt="Bawa Restaurant"
+              crossOrigin="anonymous"
+            />
+          ) : null}
 
-          <h2>{branch.name || "BAWA RESTAURANT"}</h2>
+          <div className="receipt-branch-name">
+            {branch.name || "BAWA RESTAURANT"}
+          </div>
+          {branch.address ? <div>{branch.address}</div> : null}
+          {branch.phone ? <div>Ph: {branch.phone}</div> : null}
+          {branch.gstin ? <div>GSTIN: {branch.gstin}</div> : null}
+        </header>
 
-          {branch.address && (
-            <p className="receipt-address">{branch.address}</p>
-          )}
-          {branch.phone && <p>Mobile: {branch.phone}</p>}
-          {branch.gstin && <p>GSTIN: {branch.gstin}</p>}
-        </div>
+        <div className="receipt-title">PAYMENT RECEIPT</div>
+        <hr className="receipt-divider" />
 
-        <p className="center receipt-title">INVOICE RECEIPT</p>
+        <section className="receipt-meta">
+          <div>Invoice: {receipt.invoiceNumber || "-"}</div>
+          <div>Date: {receipt.date || "-"}</div>
+          {receipt.serviceMode ? <div>Type: {receipt.serviceMode}</div> : null}
+          {receipt.cashier ? <div>Cashier: {receipt.cashier}</div> : null}
+        </section>
 
-        <hr />
-
-        <p>Invoice NO: {receipt.invoiceNumber}</p>
-        <p>Date: {receipt.date}</p>
-        <hr />
+        <hr className="receipt-divider" />
 
         <table className="receipt-items">
+          <colgroup>
+            <col className="col-item" />
+            <col className="col-qty" />
+            <col className="col-rate" />
+            <col className="col-amount" />
+          </colgroup>
           <thead>
             <tr>
               <th>Item</th>
               <th>Qty</th>
+              <th>Rate</th>
               <th>Amount</th>
             </tr>
           </thead>
           <tbody>
-            {items.map((item, index) => (
-              <tr key={`${item.id}-${index}`}>
-                <td>{item.name}</td>
-                <td>{item.quantity}</td>
-                <td>{money(item.price * item.quantity)}</td>
-              </tr>
-            ))}
+            {items.map((item, index) => {
+              const quantity = Number(item.quantity || 0);
+              const price = Number(item.price || 0);
+              return (
+                <tr key={item.id || `${item.name || "item"}-${index}`}>
+                  <td className="receipt-item-name">{item.name || "Food Item"}</td>
+                  <td className="receipt-qty">{quantity}</td>
+                  <td className="receipt-number">{price.toFixed(2)}</td>
+                  <td className="receipt-number">{(price * quantity).toFixed(2)}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
 
-        <hr />
+        <hr className="receipt-divider" />
 
-        <div className="receipt-row">
-          <span>Subtotal</span>
-          <span>{money(receipt.subtotal)}</span>
-        </div>
+        <section className="receipt-totals">
+          <ReceiptRow label="Subtotal" value={money(receipt.subtotal)} />
+          {Number(receipt.discountAmount || 0) > 0 ? (
+            <ReceiptRow
+              label="Discount"
+              value={`-${money(receipt.discountAmount)}`}
+            />
+          ) : null}
+          <ReceiptRow label="CGST (2.5%)" value={money(receipt.cgst)} />
+          <ReceiptRow label="SGST (2.5%)" value={money(receipt.sgst)} />
+          {receipt.amountBeforeRounding !== undefined ? (
+            <>
+              <ReceiptRow
+                label="Amount Before Rounding"
+                value={money(receipt.amountBeforeRounding)}
+              />
+              <ReceiptRow
+                label="Round Off"
+                value={signedRoundOff(receipt.roundOff)}
+              />
+            </>
+          ) : null}
+        </section>
 
-        {receipt.discountAmount > 0 && (
-          <div className="receipt-row">
-            <span>Discount</span>
-            <span>-{money(receipt.discountAmount)}</span>
-          </div>
-        )}
+        <hr className="receipt-divider" />
 
-        {/* <div className="receipt-row">
-          <span>Taxable Amount</span>
-          <span>{money(receipt.taxableAmount)}</span>
-        </div> */}
+        <ReceiptRow
+          label="GRAND TOTAL"
+          value={money(receipt.total)}
+          bold
+        />
 
-        <div className="receipt-row">
-          <span>CGST (2.5%)</span>
-          <span>{money(receipt.cgst)}</span>
-        </div>
-
-        <div className="receipt-row">
-          <span>SGST (2.5%)</span>
-          <span>{money(receipt.sgst)}</span>
-        </div>
-
-        <hr />
-
-        <div className="receipt-row receipt-grand-total">
-          <strong>GRAND TOTAL</strong>
-          <strong>{money(receipt.total)}</strong>
-        </div>
-
-      
-
-        {/* <p>Payment Method: {receipt.paymentMethod}</p>
-
-        {receipt.paymentMethod === "CASH" && (
-          <p>Cash: {money(receipt.cashAmount)}</p>
-        )}
-
-        {receipt.paymentMethod === "UPI" && (
-          <p>UPI: {money(receipt.upiAmount)}</p>
-        )}
-
-        {receipt.paymentMethod === "SPLIT" && (
+        {/* {method ? (
           <>
-            <p>Cash: {money(receipt.cashAmount)}</p>
-            <p>UPI: {money(receipt.upiAmount)}</p>
+            <hr className="receipt-divider" />
+            <div className="receipt-payment-title">Payment: {method}</div>
+            {(method === "CASH" || method === "SPLIT") && (
+              <ReceiptRow label="Cash" value={money(receipt.cashAmount)} />
+            )}
+            {(method === "UPI" || method === "SPLIT") && (
+              <ReceiptRow label="UPI" value={money(receipt.upiAmount)} />
+            )}
           </>
-        )} */}
+        ) : null} */}
 
-      
-<hr />
-
-<div className="receipt-footer">
-  <p className="center thank-you">
-    Thank you! Visit Again
-  </p>
-
-  <p className="center receipt-tamil-message">
-    ஆர்டரின் பெயரில் அணைத்து விசேஷங்களுக்கும் சமைத்து தரப்படும்
-  </p>
-</div>
-
+        <hr className="receipt-divider" />
+        <footer className="receipt-footer">Thank you! Visit Again</footer>
       </div>
     </div>
   );

@@ -1,256 +1,163 @@
+/* Shared 72mm content width for the 80mm thermal printer. */
 #receipt-print-root {
-  position: fixed;
-  top: 0;
-  left: -10000px;
   width: 72mm;
+  min-width: 72mm;
+  margin: 0 auto;
+  padding: 0;
   background: #fff;
   color: #000;
-  font-family: Arial, sans-serif;
+  font-family: Arial, "Noto Sans Tamil", sans-serif;
+  box-sizing: border-box;
+}
+
+#receipt-print-root *,
+#receipt-print-root *::before,
+#receipt-print-root *::after {
+  box-sizing: border-box;
 }
 
 .thermal-receipt {
   width: 72mm;
-  box-sizing: border-box;
+  min-width: 72mm;
   padding: 2mm;
-  font-size: 10pt;
-  line-height: 1.35;
+  margin: 0;
+  background: #fff;
+  color: #000;
+  font-size: 10px;
+  line-height: 1.3;
   overflow-wrap: anywhere;
 }
 
-/* ---------- Header: logo on top, branch details below ---------- */
-
 .receipt-header {
   text-align: center;
+  margin: 0;
 }
 
 .receipt-logo {
   display: block;
   width: 38mm;
+  max-width: 100%;
   max-height: 22mm;
+  height: auto;
   object-fit: contain;
   margin: 0 auto 2mm;
-  /* thermal printers are black & white */
-  filter: grayscale(1) contrast(1.4);
 }
 
-.receipt-header p {
-  font-size: 9pt;
-}
-
-.receipt-address {
-  white-space: pre-line;
+.receipt-branch-name {
+  font-size: 14px;
+  line-height: 1.25;
+  font-weight: 700;
+  margin: 0 0 2px;
 }
 
 .receipt-title {
-  margin-top: 4px !important;
+  margin-top: 5px;
+  text-align: center;
+  font-size: 11px;
   font-weight: 700;
 }
 
-.thermal-receipt h2 {
-  text-align: center;
-  font-size: 13pt;
-  margin: 0 0 3px;
-}
-
-.thermal-receipt p {
-  margin: 3px 0;
-}
-
-.thermal-receipt .center {
-  text-align: center;
-}
-
-.thermal-receipt hr {
+.receipt-divider {
+  width: 100%;
   border: 0;
   border-top: 1px dashed #000;
-  margin: 7px 0;
+  margin: 5px 0;
 }
 
-.receipt-items {
-  width: 100%;
-  border-collapse: collapse;
-  table-layout: fixed;
-  font-size: 9pt;
-}
-
-.receipt-items th,
-.receipt-items td {
-  padding: 3px 1px;
-  vertical-align: top;
-  overflow-wrap: anywhere;
-}
-
-.receipt-items th:first-child,
-.receipt-items td:first-child {
-  width: 48%;
-  text-align: left;
-}
-
-.receipt-items th:nth-child(2),
-.receipt-items td:nth-child(2) {
-  width: 12%;
-  text-align: center;
-}
-
-.receipt-items th:last-child,
-.receipt-items td:last-child {
-  width: 40%;
-  text-align: right;
-}
-
-.receipt-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 4px;
-  margin: 4px 0;
-  font-size: 9.5pt;
-}
-
-.receipt-row span:last-child {
-  text-align: right;
-}
-
-.receipt-grand-total {
-  font-size: 11pt;
-}
-
-@page {
-  size: 80mm auto;
-  margin: 2mm;
-}
-
-@media print {
-  html,
-  body {
-    width: 80mm !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    background: #fff !important;
-  }
-
-  body * {
-    visibility: hidden !important;
-  }
-
-  #receipt-print-root,
-  #receipt-print-root * {
-    visibility: visible !important;
-  }
-
-  #receipt-print-root {
-    position: absolute !important;
-    top: 0 !important;
-    left: 0 !important;
-    width: 72mm !important;
-    margin: 0 !important;
-    padding: 0 !important;
-  }
-  
-  .thermal-receipt {
-    width: 72mm !important;
-    padding: 0 !important;
-  }
-
-  .receipt-logo {
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
-}
-
-
-.receipt-footer {
-  width: 100%;
-  text-align: center;
-  margin-top: 8px;
-  padding-bottom: 5px;
-}
-
-.receipt-footer .thank-you {
-  margin: 4px 0 8px;
-  white-space: nowrap;
-  font-weight: bold;
-  font-size: 12px;
-}
-
-.receipt-footer .receipt-tamil-message {
-  margin: 0;
+.receipt-meta {
   font-size: 10px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-  text-align: center;
-}
-
-#receipt-print-root {
-  width: 72mm;
-  background: #fff;
-  color: #000;
-}
-
-.thermal-receipt {
-  width: 72mm;
-  box-sizing: border-box;
-  padding: 2mm;
-  background: #fff;
-  color: #000;
-  font-family: Arial, sans-serif;
-  font-size: 12px;
-}
-
-.receipt-logo {
-  display: block;
-  width: 100px;
-  height: auto;
-  object-fit: contain;
-  margin: 0 auto 8px;
-}
-
-.receipt-header,
-.center {
-  text-align: center;
+  line-height: 1.3;
 }
 
 .receipt-items {
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
+  font-size: 10px;
+}
+
+.receipt-items .col-item { width: 44%; }
+.receipt-items .col-qty { width: 12%; }
+.receipt-items .col-rate { width: 19%; }
+.receipt-items .col-amount { width: 25%; }
+
+.receipt-items th {
+  padding: 1px 0 3px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.receipt-items td {
+  padding: 2px 0;
+  vertical-align: top;
 }
 
 .receipt-items th:first-child,
 .receipt-items td:first-child {
-  width: 55%;
-  overflow-wrap: anywhere;
+  text-align: left;
+  padding-right: 2px;
 }
 
 .receipt-items th:nth-child(2),
 .receipt-items td:nth-child(2) {
-  width: 15%;
   text-align: center;
 }
 
-.receipt-items th:last-child,
-.receipt-items td:last-child {
-  width: 30%;
+.receipt-items th:nth-child(3),
+.receipt-items th:nth-child(4),
+.receipt-items td:nth-child(3),
+.receipt-items td:nth-child(4) {
   text-align: right;
+  white-space: nowrap;
+}
+
+.receipt-item-name {
   overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 .receipt-row {
   display: flex;
   justify-content: space-between;
-  gap: 8px;
-  margin: 4px 0;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 3px 0;
+  font-size: 10px;
 }
 
-.receipt-grand-total {
-  font-size: 14px;
-  font-weight: bold;
+.receipt-row > span:first-child {
+  min-width: 0;
+}
+
+.receipt-row > span:last-child {
+  flex: 0 0 auto;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.receipt-row-bold {
+  font-size: 13px;
+  font-weight: 700;
+  margin: 5px 0;
+}
+
+.receipt-payment-title {
+  font-size: 10px;
+  font-weight: 700;
+  margin: 2px 0;
 }
 
 .receipt-footer {
-  margin-top: 8px;
+  margin-top: 7px;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 700;
 }
 
-.receipt-tamil-message {
-  overflow-wrap: anywhere;
-  font-size: 12px;
+/* The capture element is rendered off-screen by Billing.jsx. */
+@media screen {
+  #receipt-print-root {
+    position: static;
+  }
 }

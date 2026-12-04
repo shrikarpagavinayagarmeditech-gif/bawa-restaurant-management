@@ -14,6 +14,18 @@ import orderRoutes from "./routes/branch/order.routes.js";
 import billingRoutes from "./routes/branch/billing.routes.js";
 import adminExpenseRoutes from "./routes/admin/expense.routes.js";
 import adminReportRoutes from "./routes/admin/report.routes.js";
+import settingsRoutes from "./routes/admin/settings.routes.js";
+
+// superadmin
+import superAdminPlanRoutes from "./routes/superadmin/plan.routes.js";
+import superAdminModuleRoutes from "./routes/superadmin/module.routes.js";
+import superAdminPlanModuleRoutes from "./routes/superadmin/planModule.routes.js";
+import superAdminSubscriptionRoutes from "./routes/superadmin/subscription.routes.js";
+import superAdminPaymentRoutes from "./routes/superadmin/payment.routes.js";
+import superAdminRestaurantRoutes from "./routes/superadmin/restaurant.routes.js";
+import superAdminSystemSettingsRoutes from "./routes/superadmin/systemSettings.routes.js";
+import superAdminRestaurantModuleAccessRoutes
+  from "./routes/superadmin/restaurantModuleAccess.routes.js";
 
 import path from "path";
 import { fileURLToPath } from "url";
@@ -120,6 +132,11 @@ app.use(
   branchFoodRateRoutes
 );
 
+app.use(
+  "/api/admin/settings",
+  settingsRoutes
+);
+
 /* =========================
    Branch Routes
 ========================= */
@@ -149,6 +166,48 @@ app.use("/api/admin/orders", adminOrderRoutes);
 app.use(
   "/api/admin/reports",
   adminReportRoutes
+);
+
+
+// =========================
+// SUPER ADMIN ROUTES
+// =========================
+
+app.use(
+  "/api/superadmin/plans",
+  superAdminPlanRoutes
+);
+
+app.use(
+  "/api/superadmin/modules",
+  superAdminModuleRoutes
+);
+
+app.use(
+  "/api/superadmin/plans",
+  superAdminPlanModuleRoutes
+);
+
+app.use(
+  "/api/superadmin/subscriptions",
+  superAdminSubscriptionRoutes
+);
+
+app.use(
+  "/api/superadmin/payments",
+  superAdminPaymentRoutes
+);
+
+app.use("/api/superadmin", superAdminRestaurantRoutes);
+
+app.use(
+  "/api/superadmin/system-settings",
+  superAdminSystemSettingsRoutes
+);
+
+app.use(
+  "/api/superadmin",
+  superAdminRestaurantModuleAccessRoutes
 );
 
 

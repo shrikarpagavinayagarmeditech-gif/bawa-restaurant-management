@@ -1,3 +1,4 @@
+
 import React from "react";
 
 import {
@@ -38,14 +39,12 @@ function ProtectedRoute({ allowedRoles }) {
     );
   }
 
-
   const user = getCurrentUser();
 
   console.log(
     "👤 Protected Route User:",
     user
   );
-
 
   if (!user) {
 
@@ -61,7 +60,6 @@ function ProtectedRoute({ allowedRoles }) {
     );
   }
 
-
   if (
     allowedRoles &&
     !allowedRoles.includes(user.role)
@@ -71,6 +69,16 @@ function ProtectedRoute({ allowedRoles }) {
       "❌ Role not allowed:",
       user.role
     );
+
+    if (user.role === "SUPER_ADMIN") {
+
+      return (
+        <Navigate
+          to="/superadmin/dashboard"
+          replace
+        />
+      );
+    }
 
     if (user.role === "ADMIN") {
 
@@ -100,13 +108,11 @@ function ProtectedRoute({ allowedRoles }) {
     );
   }
 
-
   console.log(
     "✅ Protected route access granted"
   );
 
   return <Outlet />;
 }
-
 
 export default ProtectedRoute;

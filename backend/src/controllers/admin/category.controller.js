@@ -1,22 +1,54 @@
+
 import { PrismaClient } from "@prisma/client";
+import { randomUUID } from "crypto";
 
 const prisma = new PrismaClient();
 
-// Create Category
+/*
+|--------------------------------------------------------------------------
+| TENANT HELPER
+|--------------------------------------------------------------------------
+*/
+
+const getRestaurantId = (req, res) => {
+  const restaurantId = req.user?.restaurantId;
+
+  if (!restaurantId) {
+    res.status(403).json({
+      success: false,
+      message: "Restaurant access is not assigned to this account",
+    });
+
+    return null;
+  }
+
+  return restaurantId;
+};
+
+/*
+|--------------------------------------------------------------------------
+| CREATE CATEGORY
+|--------------------------------------------------------------------------
+*/
+
 export const createCategory = async (req, res) => {
   try {
-    const { name } = req.body;
+    const restaurantId = getRestaurantId(req, res);
+    if (!restaurantId) return;
 
-    if (!name || !name.trim()) {
+    const name = String(req.body.name ?? "").trim();
+
+    if (!name) {
       return res.status(400).json({
         success: false,
         message: "Category name is required",
       });
     }
 
-    const existingCategory = await prisma.category.findUnique({
+    const existingCategory = await prisma.category.findFirst({
       where: {
-        name: name.trim(),
+        restaurantId,
+        name,
       },
     });
 
@@ -29,7 +61,9 @@ export const createCategory = async (req, res) => {
 
     const category = await prisma.category.create({
       data: {
-        name: name.trim(),
+        id: randomUUID(),
+        restaurantId,
+        name,
       },
     });
 
@@ -44,15 +78,25 @@ export const createCategory = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to create category",
-      error: error.message,
     });
   }
 };
 
-// Get All Categories
+/*
+|--------------------------------------------------------------------------
+| GET ALL CATEGORIES
+|--------------------------------------------------------------------------
+*/
+
 export const getCategories = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req, res);
+    if (!restaurantId) return;
+
     const categories = await prisma.category.findMany({
+      where: {
+        restaurantId,
+      },
       orderBy: {
         createdAt: "desc",
       },
@@ -69,19 +113,27 @@ export const getCategories = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to fetch categories",
-      error: error.message,
     });
   }
 };
 
-// Get Category By ID
+/*
+|--------------------------------------------------------------------------
+| GET CATEGORY BY ID
+|--------------------------------------------------------------------------
+*/
+
 export const getCategoryById = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req, res);
+    if (!restaurantId) return;
+
     const { id } = req.params;
 
-    const category = await prisma.category.findUnique({
+    const category = await prisma.category.findFirst({
       where: {
         id,
+        restaurantId,
       },
       include: {
         foodItems: true,
@@ -106,20 +158,28 @@ export const getCategoryById = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to fetch category",
-      error: error.message,
     });
   }
 };
 
-// Update Category
+/*
+|--------------------------------------------------------------------------
+| UPDATE CATEGORY
+|--------------------------------------------------------------------------
+*/
+
 export const updateCategory = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req, res);
+    if (!restaurantId) return;
+
     const { id } = req.params;
     const { name, active } = req.body;
 
-    const existingCategory = await prisma.category.findUnique({
+    const existingCategory = await prisma.category.findFirst({
       where: {
         id,
+        restaurantId,
       },
     });
 
@@ -130,17 +190,30 @@ export const updateCategory = async (req, res) => {
       });
     }
 
-    if (name !== undefined && !name.trim()) {
-      return res.status(400).json({
-        success: false,
-        message: "Category name cannot be empty",
-      });
+    let trimmedName;
+
+    if (name !== undefined) {
+      trimmedName = String(name).trim();
+
+      if (!trimmedName) {
+        return res.status(400).json({
+          success: false,
+          message: "Category name cannot be empty",
+        });
+      }
     }
 
-    if (name && name.trim() !== existingCategory.name) {
-      const duplicate = await prisma.category.findUnique({
+    if (
+      trimmedName !== undefined &&
+      trimmedName !== existingCategory.name
+    ) {
+      const duplicate = await prisma.category.findFirst({
         where: {
-          name: name.trim(),
+          restaurantId,
+          name: trimmedName,
+          NOT: {
+            id,
+          },
         },
       });
 
@@ -152,17 +225,29 @@ export const updateCategory = async (req, res) => {
       }
     }
 
-    const category = await prisma.category.update({
+    const updateData = {};
+
+    if (trimmedName !== undefined) {
+      updateData.name = trimmedName;
+    }
+
+    if (active !== undefined) {
+      updateData.active =
+        active === true || active === "true" || active === 1 || active === "1";
+    }
+
+    await prisma.category.updateMany({
       where: {
         id,
+        restaurantId,
       },
-      data: {
-        ...(name !== undefined && {
-          name: name.trim(),
-        }),
-        ...(active !== undefined && {
-          active: Boolean(active),
-        }),
+      data: updateData,
+    });
+
+    const category = await prisma.category.findFirst({
+      where: {
+        id,
+        restaurantId,
       },
     });
 
@@ -177,19 +262,27 @@ export const updateCategory = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to update category",
-      error: error.message,
     });
   }
 };
 
-// Deactivate Category
+/*
+|--------------------------------------------------------------------------
+| DELETE / DEACTIVATE CATEGORY
+|--------------------------------------------------------------------------
+*/
+
 export const deleteCategory = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req, res);
+    if (!restaurantId) return;
+
     const { id } = req.params;
 
-    const existingCategory = await prisma.category.findUnique({
+    const existingCategory = await prisma.category.findFirst({
       where: {
         id,
+        restaurantId,
       },
     });
 
@@ -200,12 +293,20 @@ export const deleteCategory = async (req, res) => {
       });
     }
 
-    const category = await prisma.category.update({
+    await prisma.category.updateMany({
       where: {
         id,
+        restaurantId,
       },
       data: {
         active: false,
+      },
+    });
+
+    const category = await prisma.category.findFirst({
+      where: {
+        id,
+        restaurantId,
       },
     });
 
@@ -220,7 +321,6 @@ export const deleteCategory = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to deactivate category",
-      error: error.message,
     });
   }
 };

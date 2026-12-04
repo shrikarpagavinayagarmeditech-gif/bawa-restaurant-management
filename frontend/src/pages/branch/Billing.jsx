@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 // import qz from "qz-tray";
 import api from "../../api/api.js";
+import { getBackendAssetUrl } from "../../config/apiConfig.js";
 
 import {
   getTodayBillingSummary,
@@ -17,7 +18,7 @@ import ReceiptPrint from "./ReceiptPrint.jsx";
 import "./Billing.css";
 import html2canvas from "html2canvas";
 
-const LOGO_SRC = "/images/bawa-logo.png";
+const LOGO_SRC = "/images/bawa_hotel_tamil_logo.jpeg";
 
 // Leave empty to use the Windows default printer,
 // or set the exact printer name, e.g. "POS-80".
@@ -26,8 +27,39 @@ const PRINTER_NAME = "";
 // Receipt paper width in mm (80mm paper -> 72, 58mm paper -> 48)
 const PAPER_WIDTH_MM = 72;
 
-const money = (value) => `₹${Number(value || 0).toFixed(2)}`;
+const money = (value) => `?${Number(value || 0).toFixed(2)}`;
 const rs = (value) => `Rs. ${Number(value || 0).toFixed(2)}`;
+
+// Paisa rounding: rounds the FINAL payable amount to the nearest whole rupee
+// (0.50 and above rounds up). Works in integer paise to avoid floating-point
+// errors. Round Off = Rounded Amount - Amount Before Rounding.
+//   100.55 -> 101 (+0.45) | 100.45 -> 100 (-0.45) | 100.50 -> 101 (+0.50)
+//   100.99 -> 101 (+0.01) | 100.01 -> 100 (-0.01) | 150.75 -> 151 (+0.25)
+const roundToWholeRupee = (amount) => {
+  const paise = Math.round((Number(amount || 0) + Number.EPSILON) * 100);
+  const rupees = Math.floor((paise + 50) / 100);
+
+  return {
+    amountBeforeRounding: paise / 100,
+    roundedAmount: rupees,
+    roundOff: (rupees * 100 - paise) / 100,
+  };
+};
+
+// Signed display for the round-off value, e.g. "+?0.45" / "-?0.45" / "?0.00"
+const formatRoundOff = (value) => {
+  const v = Number(value || 0);
+  if (v > 0) return `+?${v.toFixed(2)}`;
+  if (v < 0) return `-?${Math.abs(v).toFixed(2)}`;
+  return "?0.00";
+};
+
+const formatRoundOffRs = (value) => {
+  const v = Number(value || 0);
+  if (v > 0) return `+${rs(v)}`;
+  if (v < 0) return `-${rs(Math.abs(v))}`;
+  return rs(0);
+};
 
 const escapeHtml = (value) =>
   String(value ?? "")
@@ -98,8 +130,6 @@ const getFoodPrice = (item) =>
 // };
 
 
-const API_ORIGIN = "https://bawa.quiltoaiapps.com";
-
 const getFoodImage = (item) => {
   const image =
     item?.imageUrl ||
@@ -108,18 +138,7 @@ const getFoodImage = (item) => {
     item?.foodItem?.image ||
     null;
 
-  if (!image || typeof image !== "string") return null;
-
-  // Preserve embedded images
-  if (/^data:/i.test(image)) return image;
-
-  // Preserve complete external URLs
-  if (/^https?:\/\//i.test(image)) return image;
-
-  // Convert relative upload paths to backend URLs
-  const path = image.replace(/^\/+/, "");
-
-  return `${API_ORIGIN}/${path}`;
+  return getBackendAssetUrl(image);
 };
 
 
@@ -196,19 +215,46 @@ const getBranchInfo = (user) => {
   };
 };
 
-// Convert the logo to a base64 data URI (QZ Tray cannot load relative URLs)
+// Load the public-folder logo and convert it to a data URI.
+// The data URI is passed into ReceiptPrint so html2canvas can capture it reliably.
 const loadLogoAsDataUri = async () => {
   try {
-    const res = await fetch(LOGO_SRC);
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    return await new Promise((resolve) => {
+    const response = await fetch(LOGO_SRC, { cache: "force-cache" });
+    if (!response.ok) {
+      throw new Error(`Logo request failed with status ${response.status}`);
+    }
+
+    const blob = await response.blob();
+    if (!blob.type.startsWith("image/")) {
+      throw new Error("The logo response is not an image.");
+    }
+
+    const dataUri = await new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onloadend = () => resolve(reader.result);
-      reader.onerror = () => resolve(null);
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("Unable to convert logo image."));
       reader.readAsDataURL(blob);
     });
-  } catch {
+
+    const image = new Image();
+    image.src = dataUri;
+    if (typeof image.decode === "function") {
+      await image.decode();
+    } else {
+      await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = () => reject(new Error("Logo image could not be decoded."));
+      });
+    }
+
+    if (!image.naturalWidth || !image.naturalHeight) {
+      throw new Error("Logo image has invalid dimensions.");
+    }
+
+    console.info("Receipt logo loaded successfully.");
+    return dataUri;
+  } catch (error) {
+    console.error("Receipt logo loading error:", error);
     return null;
   }
 };
@@ -274,7 +320,7 @@ const buildReceiptHtml = (receipt, logoDataUri) => {
 
    <div>Invoice: ${escapeHtml(receipt.invoiceNumber)}</div>
 <div>Date: ${escapeHtml(receipt.date)}</div>
-      
+
       ${hr}
 
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
@@ -295,28 +341,228 @@ const buildReceiptHtml = (receipt, logoDataUri) => {
           ? row("Discount", `-${rs(receipt.discountAmount)}`)
           : ""
       }
-     
+
       ${row("CGST (2.5%)", rs(receipt.cgst))}
       ${row("SGST (2.5%)", rs(receipt.sgst))}
+      ${
+        receipt.amountBeforeRounding !== undefined
+          ? row("Amount Before Rounding", rs(receipt.amountBeforeRounding)) +
+            row("Round Off", formatRoundOffRs(receipt.roundOff))
+          : ""
+      }
       ${hr}
       ${row("GRAND TOTAL", rs(receipt.total), true)}
       ${hr}
 
-      
-     
+
+
       ${hr}
 
      <div style="text-align:center; white-space:nowrap; font-weight:bold; margin-top:8px;">
   Thank you! Visit Again
 </div>
 
-<div style="text-align:center; font-size:10px; line-height:1.5; margin-top:6px;">
-  ஆர்டரின் பெயரில் அணைத்து விசேஷங்களுக்கும் சமைத்து தரப்படும்
-</div>
+// <div style="text-align:center; font-size:10px; line-height:1.5; margin-top:6px;">
+//   ஆர்டரின் பெயரில் அணைத்து விசேஷங்களுக்கும் சமைத்து தரப்படும்
+// </div>
     </div>
   </body>
 </html>`;
 };
+
+// Receipt Preview paper (screen only).
+// Mirrors the layout of the printed receipt (same sections, 72mm width).
+// It is purely presentational: it never prints, saves or completes a bill.
+// function ReceiptPreviewPaper({ receipt }) {
+//   const branch = receipt.branch || {};
+//   const items = Array.isArray(receipt.items) ? receipt.items : [];
+//   const [logoFailed, setLogoFailed] = useState(false);
+
+//   return (
+//     <div className="receipt-preview-paper" style={{ width: `${PAPER_WIDTH_MM}mm` }}>
+//       <div className="rp-center">
+//         {!logoFailed && (
+//           <img
+//             className="rp-logo"
+//             src={LOGO_SRC}
+//             alt="Logo"
+//             onError={() => setLogoFailed(true)}
+//           />
+//         )}
+//         <div className="rp-name">{branch.name || "BAWA RESTAURANT"}</div>
+//         {branch.address && <div>{branch.address}</div>}
+//         {branch.phone && <div>Ph: {branch.phone}</div>}
+//         {branch.gstin && <div>GSTIN: {branch.gstin}</div>}
+//       </div>
+
+//       <div className="rp-title">PAYMENT RECEIPT</div>
+//       <hr className="rp-hr" />
+
+//       <div>Invoice: {receipt.invoiceNumber}</div>
+//       <div>Date: {receipt.date}</div>
+
+//       <hr className="rp-hr" />
+
+//       <table className="rp-table">
+//         <thead>
+//           <tr>
+//             <th className="rp-left">Item</th>
+//             <th className="rp-mid">Qty</th>
+//             <th className="rp-right">Rate</th>
+//             <th className="rp-right">Amount</th>
+//           </tr>
+//         </thead>
+//         <tbody>
+//           {items.map((item) => (
+//             <tr key={item.id}>
+//               <td className="rp-left rp-item-name">{item.name}</td>
+//               <td className="rp-mid">{item.quantity}</td>
+//               <td className="rp-right">{Number(item.price || 0).toFixed(2)}</td>
+//               <td className="rp-right">
+//                 {(Number(item.price || 0) * Number(item.quantity || 0)).toFixed(2)}
+//               </td>
+//             </tr>
+//           ))}
+//         </tbody>
+//       </table>
+
+//       <hr className="rp-hr" />
+
+//       <div className="rp-row">
+//         <span>Subtotal</span>
+//         <span>{rs(receipt.subtotal)}</span>
+//       </div>
+//       {receipt.discountAmount > 0 && (
+//         <div className="rp-row">
+//           <span>Discount</span>
+//           <span>-{rs(receipt.discountAmount)}</span>
+//         </div>
+//       )}
+//       <div className="rp-row">
+//         <span>CGST (2.5%)</span>
+//         <span>{rs(receipt.cgst)}</span>
+//       </div>
+//       <div className="rp-row">
+//         <span>SGST (2.5%)</span>
+//         <span>{rs(receipt.sgst)}</span>
+//       </div>
+//       <div className="rp-row">
+//         <span>Amount Before Rounding</span>
+//         <span>{rs(receipt.amountBeforeRounding)}</span>
+//       </div>
+//       <div className="rp-row">
+//         <span>Round Off</span>
+//         <span>{formatRoundOffRs(receipt.roundOff)}</span>
+//       </div>
+
+//       <hr className="rp-hr" />
+
+//       <div className="rp-row rp-grand">
+//         <span>GRAND TOTAL</span>
+//         <span>{rs(receipt.total)}</span>
+//       </div>
+
+//       <hr className="rp-hr" />
+
+//       <div className="rp-thanks">Thank you! Visit Again</div>
+//       {/* <div className="rp-tamil">
+//         ஆர்டரின் பெயரில் அணைத்து விசேஷங்களுக்கும் சமைத்து தரப்படும்
+//       </div> */}
+//     </div>
+//   );
+// }
+
+function ReceiptPreviewPaper({ receipt }) {
+  const branch = receipt.branch || {};
+  const items = Array.isArray(receipt.items) ? receipt.items : [];
+  const [logoFailed, setLogoFailed] = useState(false);
+
+  return (
+    <div className="receipt-preview-paper" style={{ width: `${PAPER_WIDTH_MM}mm` }}>
+      <div className="rp-center">
+        {!logoFailed && (
+          <img
+            className="rp-logo"
+            src={LOGO_SRC}
+            alt="Bawa Restaurant"
+            onError={() => setLogoFailed(true)}
+          />
+        )}
+        <div className="rp-name">{branch.name || "BAWA RESTAURANT"}</div>
+        {branch.address && <div>{branch.address}</div>}
+        {branch.phone && <div>Ph: {branch.phone}</div>}
+        {branch.gstin && <div>GSTIN: {branch.gstin}</div>}
+      </div>
+
+      <div className="rp-title">PAYMENT RECEIPT</div>
+      <hr className="rp-hr" />
+
+      <div className="rp-meta">Invoice: {receipt.invoiceNumber || "-"}</div>
+      <div className="rp-meta">Date: {receipt.date || "-"}</div>
+      {receipt.serviceMode && <div className="rp-meta">Type: {receipt.serviceMode}</div>}
+      {receipt.cashier && <div className="rp-meta">Cashier: {receipt.cashier}</div>}
+
+      <hr className="rp-hr" />
+
+      <table className="rp-table">
+        <colgroup>
+          <col className="rp-col-item" />
+          <col className="rp-col-qty" />
+          <col className="rp-col-rate" />
+          <col className="rp-col-amount" />
+        </colgroup>
+        <thead>
+          <tr>
+            <th className="rp-left">Item</th>
+            <th className="rp-mid">Qty</th>
+            <th className="rp-right">Rate</th>
+            <th className="rp-right">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((item, index) => (
+            <tr key={item.id || `${item.name || "item"}-${index}`}>
+              <td className="rp-left rp-item-name">{item.name || "Food Item"}</td>
+              <td className="rp-mid">{Number(item.quantity || 0)}</td>
+              <td className="rp-right">{Number(item.price || 0).toFixed(2)}</td>
+              <td className="rp-right">
+                {(Number(item.price || 0) * Number(item.quantity || 0)).toFixed(2)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <hr className="rp-hr" />
+
+      <div className="rp-row"><span>Subtotal</span><span>{rs(receipt.subtotal)}</span></div>
+      {Number(receipt.discountAmount || 0) > 0 && (
+        <div className="rp-row">
+          <span>Discount</span><span>-{rs(receipt.discountAmount)}</span>
+        </div>
+      )}
+      <div className="rp-row"><span>CGST (2.5%)</span><span>{rs(receipt.cgst)}</span></div>
+      <div className="rp-row"><span>SGST (2.5%)</span><span>{rs(receipt.sgst)}</span></div>
+      {receipt.amountBeforeRounding !== undefined && (
+        <>
+          <div className="rp-row">
+            <span>Amount Before Rounding</span><span>{rs(receipt.amountBeforeRounding)}</span>
+          </div>
+          <div className="rp-row">
+            <span>Round Off</span><span>{formatRoundOffRs(receipt.roundOff)}</span>
+          </div>
+        </>
+      )}
+
+      <hr className="rp-hr" />
+      <div className="rp-row rp-grand">
+        <span>GRAND TOTAL</span><span>{rs(receipt.total)}</span>
+      </div>
+      <hr className="rp-hr" />
+      <div className="rp-thanks">Thank you! Visit Again</div>
+    </div>
+  );
+}
 
 function Billing() {
   // Menu
@@ -353,6 +599,7 @@ function Billing() {
   const [showHeldBills, setShowHeldBills] = useState(false);
   const [showPayment, setShowPayment] = useState(false);
   const [showCancel, setShowCancel] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
 
   // Current bill
@@ -367,18 +614,21 @@ function Billing() {
 
   const user = useMemo(() => getUserFromStorage(), []);
 
-  // Preload the logo (as base64) so it is ready before printing.
+  // Preload the logo and retain it as a data URI for reliable thermal capture.
   useEffect(() => {
-    const img = new Image();
-    img.src = LOGO_SRC;
+    let mounted = true;
 
     loadLogoAsDataUri().then((uri) => {
-      logoDataUriRef.current = uri;
+      if (mounted) logoDataUriRef.current = uri;
     });
+
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   // Direct print through QZ Tray; falls back to the browser print dialog.
-  
+
 
 
 const printReceipt = async (receipt) => {
@@ -386,120 +636,116 @@ const printReceipt = async (receipt) => {
   let root = null;
 
   try {
-    // Create a hidden container.
-    printContainer = document.createElement("div");
+    if (!receipt) throw new Error("Receipt data is missing.");
 
+    // Use the cached logo; retry once if the preload has not completed yet.
+    let logoDataUri = logoDataUriRef.current;
+    if (!logoDataUri) {
+      logoDataUri = await loadLogoAsDataUri();
+      logoDataUriRef.current = logoDataUri;
+    }
+
+    if (!logoDataUri) {
+      console.warn("Receipt logo is unavailable. Printing without the logo.");
+    }
+
+    const receiptWithLogo = { ...receipt, logoDataUri };
+
+    // Render the receipt off-screen; do not invoke the browser print dialog.
+    printContainer = document.createElement("div");
     Object.assign(printContainer.style, {
       position: "fixed",
       left: "-10000px",
       top: "0",
       width: "72mm",
+      minWidth: "72mm",
       background: "#ffffff",
+      color: "#000000",
       zIndex: "-1",
+      overflow: "visible",
     });
-
     document.body.appendChild(printContainer);
 
-    // Render the React receipt component.
     root = createRoot(printContainer);
-    root.render(<ReceiptPrint receipt={receipt} />);
+    root.render(<ReceiptPrint receipt={receiptWithLogo} />);
 
-    // Wait for React to render.
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    // Wait for React to commit the component before querying its DOM.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
-    // Wait for the logo and other images to load.
-    const images = Array.from(
-      printContainer.querySelectorAll("img")
-    );
-
-    await Promise.all(
-      images.map((img) => {
-        if (img.complete) return Promise.resolve();
-
-        return new Promise((resolve) => {
-          img.onload = resolve;
-          img.onerror = resolve;
-        });
-      })
-    );
-
-    // Wait for fonts to load.
-    if (document.fonts?.ready) {
-      await document.fonts.ready;
-    }
-
-    const receiptElement =
-      printContainer.querySelector(".thermal-receipt");
-
+    const receiptElement = printContainer.querySelector(".thermal-receipt");
     if (!receiptElement) {
       throw new Error("Receipt component could not be rendered.");
     }
 
-    // Convert the styled receipt into an image.
+    // Wait for all receipt images to finish loading and decoding.
+    const images = Array.from(receiptElement.querySelectorAll("img"));
+    await Promise.all(images.map(async (img) => {
+      try {
+        if (!img.complete) {
+          await new Promise((resolve, reject) => {
+            img.onload = resolve;
+            img.onerror = () => reject(new Error(`Image failed to load: ${img.src}`));
+          });
+        }
+        if (typeof img.decode === "function") await img.decode();
+      } catch (imageError) {
+        console.error("Receipt image could not be loaded:", imageError);
+      }
+    }));
+
+    if (document.fonts?.ready) await document.fonts.ready;
+
     const canvas = await html2canvas(receiptElement, {
       backgroundColor: "#ffffff",
       scale: 3,
       useCORS: true,
+      allowTaint: false,
       logging: false,
+      imageTimeout: 15000,
+      scrollX: 0,
+      scrollY: 0,
     });
 
-    const base64 = canvas
-      .toDataURL("image/png")
-      .split(",")[1];
+    if (!canvas.width || !canvas.height) {
+      throw new Error("Receipt image generation failed.");
+    }
 
-    // Send the image directly to the printer bridge.
+    const base64 = canvas.toDataURL("image/png").split(",")[1];
+    if (!base64) throw new Error("Unable to generate receipt image.");
+
+    // Send the captured receipt directly to the installed Android print bridge.
     const response = await fetch("http://localhost:9100/print", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         cut: true,
-        paperWidth: 80, // Change to 58 for a 58mm printer.
+        paperWidth: 80,
         reference: String(receipt.invoiceNumber || ""),
         content: [
-          {
-            type: "image",
-            base64,
-            align: "center",
-          },
-          {
-            type: "feed",
-            lines: 3,
-          },
+          { type: "image", base64, align: "center" },
+          { type: "feed", lines: 3 },
         ],
       }),
     });
 
     const result = await response.json().catch(() => ({}));
-
     if (!response.ok) {
       throw new Error(
-        result.message ||
-          result.detail ||
-          `Print failed with status ${response.status}`
+        result.message || result.detail || `Print failed with status ${response.status}`
       );
     }
 
-    console.log("Receipt printed successfully:", result);
+    console.info("Receipt printed successfully:", result);
     return true;
   } catch (error) {
     console.error("Thermal printing failed:", error);
-
     alert(
-      `Receipt printing failed: ${error.message}. Check the Android print bridge and Bluetooth printer.`
+      `Receipt printing failed: ${error.message}. Check that the Android print bridge is running and the Bluetooth printer is connected.`
     );
-
     return false;
   } finally {
-    // Clean up only after image capture and print submission.
-    if (root) {
-      root.unmount();
-    }
-
-    if (printContainer) {
-      printContainer.remove();
-    }
+    if (root) root.unmount();
+    if (printContainer) printContainer.remove();
   }
 };
 
@@ -507,7 +753,7 @@ const printReceipt = async (receipt) => {
 
 
   // Print only after a successful completion and a known invoice number.
- 
+
 
   // Print after successful billing, then start a new bill.
   useEffect(() => {
@@ -642,6 +888,7 @@ const printReceipt = async (receipt) => {
         setShowPayment(false);
         setShowHeldBills(false);
         setShowCancel(false);
+        setShowPreview(false);
       }
     };
 
@@ -692,7 +939,56 @@ const printReceipt = async (receipt) => {
   const taxableAmount = subtotal - discountAmount;
   const cgst = taxableAmount * 0.025;
   const sgst = taxableAmount * 0.025;
-  const total = taxableAmount + cgst + sgst;
+  // Amount after discount + GST, before paisa rounding (unchanged calculation).
+  const grossTotal = taxableAmount + cgst + sgst;
+
+  // Rounding is applied once, only on the final bill amount.
+  // `total` is the whole-rupee payable amount used everywhere below
+  // (payment modal, cash/UPI/split validation, completion, preview, receipt).
+  const { amountBeforeRounding, roundedAmount, roundOff } =
+    roundToWholeRupee(grossTotal);
+  const total = roundedAmount;
+
+  // Receipt preview data: built from the live cart and the existing totals.
+  // Nothing is saved, completed or printed from here.
+
+// Receipt preview data: built from the live cart and the existing totals.
+// Nothing is saved, completed or printed from here.
+const previewReceipt = useMemo(
+  () => ({
+    invoiceNumber: "Pending (Preview)",
+    branch: getBranchInfo(user),
+    date: new Date().toLocaleString("en-IN"),
+
+    // Additional receipt details
+    serviceMode,
+    cashier: user?.name || user?.username || "Branch User",
+
+    items: cart,
+    subtotal,
+    discountAmount,
+    taxableAmount,
+    cgst,
+    sgst,
+    amountBeforeRounding,
+    roundOff,
+    total,
+  }),
+  [
+    cart,
+    user,
+    serviceMode,
+    subtotal,
+    discountAmount,
+    taxableAmount,
+    cgst,
+    sgst,
+    amountBeforeRounding,
+    roundOff,
+    total,
+  ]
+);
+
 
   // Add food item
   const addToCart = (item) => {
@@ -783,6 +1079,7 @@ const printReceipt = async (receipt) => {
     setInvoiceNumber(null);
     setPrintPayload(null);
     setCancelReason("");
+    setShowPreview(false);
   };
 
   // Payment method selection
@@ -805,6 +1102,7 @@ const printReceipt = async (receipt) => {
 
   const openPaymentModal = () => {
     selectPayment("CASH");
+    setShowPreview(false);
     setShowPayment(true);
   };
 
@@ -985,6 +1283,10 @@ const printReceipt = async (receipt) => {
           paymentMethod === "CASH" || paymentMethod === "SPLIT" ? cash : 0,
         upiAmount:
           paymentMethod === "UPI" || paymentMethod === "SPLIT" ? upi : 0,
+        // Rounding details so the saved bill matches the receipt.
+        amountBeforeRounding,
+        roundOff,
+        finalAmount: amount,
       });
 
       const completeData = completeResponse?.data || completeResponse || {};
@@ -1016,6 +1318,8 @@ const printReceipt = async (receipt) => {
           taxableAmount,
           cgst,
           sgst,
+          amountBeforeRounding,
+          roundOff,
           total,
           paymentMethod,
           cashAmount:
@@ -1098,8 +1402,6 @@ const printReceipt = async (receipt) => {
 
   return (
     <div className="bawa-pos">
-      {/* Print-only receipt (used only as browser-print fallback) */}
-      <ReceiptPrint receipt={printPayload} />
 
       <header className="pos-header">
         <div className="pos-logo-area">
@@ -1111,22 +1413,22 @@ const printReceipt = async (receipt) => {
         </div>
 
         <div className="pos-header-info">
-          <div className="header-pill">▣ Branch</div>
-          <div className="header-pill">● Active Shift</div>
+          <div className="header-pill">? Branch</div>
+          <div className="header-pill">? Active Shift</div>
 
           {/* <button
             type="button"
             className="held-header-btn"
             onClick={() => setShowHeldBills(true)}
           >
-            ⏸ Held Bills
+            ? Held Bills
             {heldBills.length > 0 && <b>{heldBills.length}</b>}
           </button> */}
         </div>
 
         <div className="pos-header-right">
           <div className="header-search">
-            ⌕
+            ?
             <input
               ref={searchInputRef}
               placeholder="Search dish..."
@@ -1156,9 +1458,9 @@ const printReceipt = async (receipt) => {
         <section className="menu-panel">
           <div className="service-tabs">
             {[
-              ["DINE_IN", "🍽 Dine In"],
-              ["TAKEAWAY", "🛍 Takeaway"],
-              ["ONLINE", "⇄ Online"],
+              ["DINE_IN", "??? Dine In"],
+              ["TAKEAWAY", "??? Takeaway"],
+              ["ONLINE", "? Online"],
             ].map(([value, label]) => (
               <button
                 type="button"
@@ -1172,7 +1474,7 @@ const printReceipt = async (receipt) => {
           </div>
 
           <div className="food-search">
-            <span>⌕</span>
+            <span>?</span>
             <input
               placeholder="Search food item..."
               value={search}
@@ -1180,7 +1482,7 @@ const printReceipt = async (receipt) => {
             />
             {search && (
               <button type="button" onClick={() => setSearch("")}>
-                ×
+                �
               </button>
             )}
           </div>
@@ -1213,7 +1515,7 @@ const printReceipt = async (receipt) => {
           <div className="food-grid">
             {filteredMenu.length === 0 ? (
               <div className="menu-empty">
-                <div>🍽️</div>
+                <div>???</div>
                 <strong>No food items found</strong>
                 <span>
                   {menuItems.length === 0
@@ -1236,7 +1538,7 @@ const printReceipt = async (receipt) => {
                   >
                     <div className="food-card-top">
                       <span>#{String(index + 1).padStart(2, "0")}</span>
-                      <i>●</i>
+                      <i>?</i>
                     </div>
 
                     <div className="food-image">
@@ -1300,7 +1602,7 @@ const printReceipt = async (receipt) => {
                 className="new-bill-btn"
                 onClick={startNewBill}
               >
-                🧾 New Bill
+                ?? New Bill
               </button>
             ) : (
               <button type="button" onClick={clearBill}>
@@ -1312,7 +1614,7 @@ const printReceipt = async (receipt) => {
           <div className="bill-items">
             {cart.length === 0 ? (
               <div className="bill-empty">
-                <div>🛒</div>
+                <div>??</div>
                 <strong>No items added</strong>
                 <span>Select items from the menu to start a new bill.</span>
               </div>
@@ -1329,7 +1631,7 @@ const printReceipt = async (receipt) => {
                       disabled={!!invoiceNumber}
                       onClick={() => removeItem(item.id)}
                     >
-                      ×
+                      �
                     </button>
                   </div>
 
@@ -1340,7 +1642,7 @@ const printReceipt = async (receipt) => {
                         disabled={!!invoiceNumber}
                         onClick={() => decreaseQuantity(item.id)}
                       >
-                        −
+                        -
                       </button>
                       <span>{item.quantity}</span>
                       <button
@@ -1363,6 +1665,12 @@ const printReceipt = async (receipt) => {
               <span>Subtotal</span>
               <strong>{money(subtotal)}</strong>
             </div>
+            {discountAmount > 0 && (
+              <div>
+                <span>Discount</span>
+                <strong>-{money(discountAmount)}</strong>
+              </div>
+            )}
             <div>
               <span>Taxable Amount</span>
               <strong>{money(taxableAmount)}</strong>
@@ -1375,11 +1683,25 @@ const printReceipt = async (receipt) => {
               <span>SGST 2.5%</span>
               <strong>{money(sgst)}</strong>
             </div>
+            <div>
+              <span>Amount Before Rounding</span>
+              <strong>{money(amountBeforeRounding)}</strong>
+            </div>
+            <div className="round-off-row">
+              <span>Round Off (+/-)</span>
+              <strong
+                className={
+                  roundOff > 0 ? "round-up" : roundOff < 0 ? "round-down" : ""
+                }
+              >
+                {formatRoundOff(roundOff)}
+              </strong>
+            </div>
 
             <div className="grand-total">
               <div>
-                <strong>GRAND TOTAL</strong>
-                <span>Inclusive of taxes</span>
+                <strong>FINAL PAYABLE</strong>
+                <span>Inclusive of taxes, rounded</span>
               </div>
               <b>{money(total)}</b>
             </div>
@@ -1391,7 +1713,7 @@ const printReceipt = async (receipt) => {
               className="settle-button new-bill-action"
               onClick={startNewBill}
             >
-              <span>🧾 Start New Bill</span>
+              <span>?? Start New Bill</span>
             </button>
           ) : (
             <>
@@ -1402,9 +1724,20 @@ const printReceipt = async (receipt) => {
                   disabled={saving || !cart.length}
                   onClick={handleHold}
                 >
-                  ⏸ Hold Bill
+                  ? Hold Bill
                 </button>
               </div> */}
+
+              {/* Receipt preview: view only, no billing or printing */}
+              {cart.length > 0 && (
+                <button
+                  type="button"
+                  className="preview-receipt-button"
+                  onClick={() => setShowPreview(true)}
+                >
+                  ?? Preview Receipt
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1431,6 +1764,46 @@ const printReceipt = async (receipt) => {
         </aside>
       </main>
 
+      {/* Receipt preview modal */}
+      {showPreview && (
+        <div
+          className="modal-overlay"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowPreview(false);
+          }}
+        >
+          <div className="receipt-preview-modal">
+            <div className="modal-head">
+              <div>
+                <h2>Receipt Preview</h2>
+                <p>Preview only � bill is not saved or printed</p>
+              </div>
+              <button type="button" onClick={() => setShowPreview(false)}>
+                �
+              </button>
+            </div>
+
+            <div className="receipt-preview-body">
+              {cart.length === 0 ? (
+                <div className="receipt-preview-empty">
+                  <div>??</div>
+                  <strong>No items added</strong>
+                  <span>Add food items to see the receipt preview.</span>
+                </div>
+              ) : (
+                <ReceiptPreviewPaper receipt={previewReceipt} />
+              )}
+            </div>
+
+            <div className="receipt-preview-actions">
+              <button type="button" onClick={() => setShowPreview(false)}>
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Payment modal */}
       {showPayment && (
         <div className="modal-overlay">
@@ -1441,7 +1814,7 @@ const printReceipt = async (receipt) => {
                 <p>Complete current bill</p>
               </div>
               <button type="button" onClick={() => setShowPayment(false)}>
-                ×
+                �
               </button>
             </div>
 
@@ -1452,9 +1825,9 @@ const printReceipt = async (receipt) => {
 
             <div className="modal-payment-tabs">
               {[
-                ["CASH", "💵", "Cash"],
-                ["UPI", "📱", "UPI"],
-                ["SPLIT", "⇄", "Split"],
+                ["CASH", "??", "Cash"],
+                ["UPI", "??", "UPI"],
+                ["SPLIT", "?", "Split"],
               ].map(([value, icon, label]) => (
                 <button
                   type="button"
@@ -1472,7 +1845,7 @@ const printReceipt = async (receipt) => {
               <div className="payment-input">
                 <label>Cash Amount</label>
                 <div>
-                  ₹
+                  ?
                   <input
                     autoFocus
                     type="number"
@@ -1489,7 +1862,7 @@ const printReceipt = async (receipt) => {
               <div className="payment-input">
                 <label>UPI Amount</label>
                 <div>
-                  ₹
+                  ?
                   <input
                     autoFocus
                     type="number"
@@ -1549,14 +1922,14 @@ const printReceipt = async (receipt) => {
                 <p>Resume pending bills</p>
               </div>
               <button type="button" onClick={() => setShowHeldBills(false)}>
-                ×
+                �
               </button>
             </div>
 
             <div className="held-list">
               {heldBills.length === 0 ? (
                 <div className="held-empty">
-                  <div>⏸</div>
+                  <div>?</div>
                   <strong>No held bills</strong>
                   <span>Held bills will appear here.</span>
                 </div>
@@ -1601,7 +1974,7 @@ const printReceipt = async (receipt) => {
                           onClick={() => deleteHeldBill(bill)}
                           aria-label="Delete held bill"
                         >
-                          🗑
+                          ??
                         </button>
                       </div>
                     </div>

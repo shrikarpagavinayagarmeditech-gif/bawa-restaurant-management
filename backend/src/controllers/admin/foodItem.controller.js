@@ -1,20 +1,40 @@
 
 import { PrismaClient } from "@prisma/client";
+import { randomUUID } from "crypto";
 
 const prisma = new PrismaClient();
 
-// =========================================
-// CREATE FOOD ITEM
-// New item is appended to the end of category
-// =========================================
+/*
+|--------------------------------------------------------------------------
+| TENANT HELPER
+|--------------------------------------------------------------------------
+*/
+
+const getRestaurantId = (req, res) => {
+  const restaurantId = req.user?.restaurantId;
+
+  if (!restaurantId) {
+    res.status(403).json({
+      success: false,
+      message: "Restaurant access is not assigned to this account",
+    });
+
+    return null;
+  }
+
+  return restaurantId;
+};
+
+/*
+|--------------------------------------------------------------------------
+| CREATE FOOD ITEM
+|--------------------------------------------------------------------------
+*/
 
 export const createFoodItem = async (req, res) => {
   try {
-    console.log("=================================");
-    console.log("🍴 CREATE FOOD ITEM");
-    console.log("=================================");
-    console.log("📦 Request Body:", req.body);
-    console.log("🖼️ Uploaded File:", req.file);
+    const restaurantId = getRestaurantId(req, res);
+    if (!restaurantId) return;
 
     const { categoryId, name, rate, description } = req.body;
 
@@ -32,8 +52,12 @@ export const createFoodItem = async (req, res) => {
       });
     }
 
-    const category = await prisma.category.findUnique({
-      where: { id: categoryId },
+    // Category must belong to the logged-in restaurant.
+    const category = await prisma.category.findFirst({
+      where: {
+        id: categoryId,
+        restaurantId,
+      },
     });
 
     if (!category) {
@@ -59,7 +83,7 @@ export const createFoodItem = async (req, res) => {
       });
     }
 
-    const trimmedName = name.trim();
+    const trimmedName = String(name).trim();
 
     if (!trimmedName) {
       return res.status(400).json({
@@ -70,6 +94,7 @@ export const createFoodItem = async (req, res) => {
 
     const existingFoodItem = await prisma.foodItem.findFirst({
       where: {
+        restaurantId,
         name: { equals: trimmedName },
         categoryId,
       },
@@ -84,19 +109,22 @@ export const createFoodItem = async (req, res) => {
 
     const imagePath = `/uploads/food-items/${req.file.filename}`;
 
-    console.log("🖼️ Image Path:", imagePath);
-
-    // Find the highest existing order in this category.
-    // Existing items with sortOrder 0 remain before new items.
     const lastItem = await prisma.foodItem.aggregate({
-      where: { categoryId },
-      _max: { sortOrder: true },
+      where: {
+        restaurantId,
+        categoryId,
+      },
+      _max: {
+        sortOrder: true,
+      },
     });
 
     const nextSortOrder = (lastItem._max.sortOrder ?? 0) + 1;
 
     const foodItem = await prisma.foodItem.create({
       data: {
+        id: randomUUID(),
+        restaurantId,
         image: imagePath,
         categoryId,
         name: trimmedName,
@@ -110,15 +138,13 @@ export const createFoodItem = async (req, res) => {
       },
     });
 
-    console.log("✅ Food Item Created:", foodItem);
-
     return res.status(201).json({
       success: true,
       message: "Food item created successfully",
       data: foodItem,
     });
   } catch (error) {
-    console.error("❌ Create food item error:", error);
+    console.error("Create food item error:", error);
 
     return res.status(500).json({
       success: false,
@@ -127,16 +153,21 @@ export const createFoodItem = async (req, res) => {
   }
 };
 
-// =========================================
-// GET ALL FOOD ITEMS
-// Category alphabetical, then manual order
-// =========================================
+/*
+|--------------------------------------------------------------------------
+| GET ALL FOOD ITEMS
+|--------------------------------------------------------------------------
+*/
 
 export const getFoodItems = async (req, res) => {
   try {
-    console.log("Fetching food items...");
+    const restaurantId = getRestaurantId(req, res);
+    if (!restaurantId) return;
 
     const foodItems = await prisma.foodItem.findMany({
+      where: {
+        restaurantId,
+      },
       include: {
         category: true,
         branchFoodRates: {
@@ -152,41 +183,32 @@ export const getFoodItems = async (req, res) => {
       ],
     });
 
-    console.log("Food items fetched:", foodItems.length);
-
     return res.status(200).json({
       success: true,
       data: foodItems,
     });
   } catch (error) {
-    console.error("FOOD ITEMS PRISMA ERROR:", error);
-    console.error("ERROR CODE:", error.code);
-    console.error("ERROR MESSAGE:", error.message);
+    console.error("Get food items error:", error);
 
     return res.status(500).json({
       success: false,
       message: "Failed to fetch food items",
-      error: error.message,
-      code: error.code || null,
     });
   }
 };
 
-// =========================================
-// REORDER FOOD ITEMS
-// All items in the selected category must be
-// submitted, including inactive items.
-// =========================================
+/*
+|--------------------------------------------------------------------------
+| REORDER FOOD ITEMS
+|--------------------------------------------------------------------------
+*/
 
 export const reorderFoodItems = async (req, res) => {
   try {
-    const { categoryId, itemIds } = req.body;
+    const restaurantId = getRestaurantId(req, res);
+    if (!restaurantId) return;
 
-    console.log("=================================");
-    console.log("🔃 REORDER FOOD ITEMS");
-    console.log("Category ID:", categoryId);
-    console.log("Item IDs:", itemIds);
-    console.log("=================================");
+    const { categoryId, itemIds } = req.body;
 
     if (!categoryId || !Array.isArray(itemIds)) {
       return res.status(400).json({
@@ -209,8 +231,11 @@ export const reorderFoodItems = async (req, res) => {
       });
     }
 
-    const category = await prisma.category.findUnique({
-      where: { id: categoryId },
+    const category = await prisma.category.findFirst({
+      where: {
+        id: categoryId,
+        restaurantId,
+      },
     });
 
     if (!category) {
@@ -220,11 +245,14 @@ export const reorderFoodItems = async (req, res) => {
       });
     }
 
-    // Fetch every food item in this category.
-    // This prevents accidentally omitting inactive items.
     const categoryItems = await prisma.foodItem.findMany({
-      where: { categoryId },
-      select: { id: true },
+      where: {
+        categoryId,
+        restaurantId,
+      },
+      select: {
+        id: true,
+      },
     });
 
     const existingIds = new Set(categoryItems.map((item) => item.id));
@@ -245,20 +273,28 @@ export const reorderFoodItems = async (req, res) => {
       });
     }
 
-    // Save the order as 1, 2, 3, ...
     if (itemIds.length > 0) {
       await prisma.$transaction(
         itemIds.map((id, index) =>
-          prisma.foodItem.update({
-            where: { id },
-            data: { sortOrder: index + 1 },
+          prisma.foodItem.updateMany({
+            where: {
+              id,
+              restaurantId,
+              categoryId,
+            },
+            data: {
+              sortOrder: index + 1,
+            },
           })
         )
       );
     }
 
     const updatedItems = await prisma.foodItem.findMany({
-      where: { categoryId },
+      where: {
+        categoryId,
+        restaurantId,
+      },
       include: {
         category: true,
         branchFoodRates: {
@@ -273,15 +309,13 @@ export const reorderFoodItems = async (req, res) => {
       ],
     });
 
-    console.log("✅ Food item order saved successfully");
-
     return res.status(200).json({
       success: true,
       message: "Food item order saved successfully",
       data: updatedItems,
     });
   } catch (error) {
-    console.error("❌ Reorder food items error:", error);
+    console.error("Reorder food items error:", error);
 
     return res.status(500).json({
       success: false,
@@ -290,16 +324,24 @@ export const reorderFoodItems = async (req, res) => {
   }
 };
 
-// =========================================
-// GET FOOD ITEM BY ID
-// =========================================
+/*
+|--------------------------------------------------------------------------
+| GET FOOD ITEM BY ID
+|--------------------------------------------------------------------------
+*/
 
 export const getFoodItemById = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req, res);
+    if (!restaurantId) return;
+
     const { id } = req.params;
 
-    const foodItem = await prisma.foodItem.findUnique({
-      where: { id },
+    const foodItem = await prisma.foodItem.findFirst({
+      where: {
+        id,
+        restaurantId,
+      },
       include: {
         category: true,
         branchFoodRates: {
@@ -331,21 +373,18 @@ export const getFoodItemById = async (req, res) => {
   }
 };
 
-// =========================================
-// UPDATE FOOD ITEM
-// If category changes, append to new category
-// =========================================
+/*
+|--------------------------------------------------------------------------
+| UPDATE FOOD ITEM
+|--------------------------------------------------------------------------
+*/
 
 export const updateFoodItem = async (req, res) => {
   try {
-    const { id } = req.params;
+    const restaurantId = getRestaurantId(req, res);
+    if (!restaurantId) return;
 
-    console.log("=================================");
-    console.log("✏️ UPDATE FOOD ITEM");
-    console.log("=================================");
-    console.log("🆔 Food ID:", id);
-    console.log("📦 Request Body:", req.body);
-    console.log("🖼️ Uploaded File:", req.file);
+    const { id } = req.params;
 
     const {
       categoryId,
@@ -355,8 +394,11 @@ export const updateFoodItem = async (req, res) => {
       active,
     } = req.body;
 
-    const existingFoodItem = await prisma.foodItem.findUnique({
-      where: { id },
+    const existingFoodItem = await prisma.foodItem.findFirst({
+      where: {
+        id,
+        restaurantId,
+      },
     });
 
     if (!existingFoodItem) {
@@ -372,8 +414,11 @@ export const updateFoodItem = async (req, res) => {
         : existingFoodItem.categoryId;
 
     if (categoryId !== undefined) {
-      const category = await prisma.category.findUnique({
-        where: { id: categoryId },
+      const category = await prisma.category.findFirst({
+        where: {
+          id: categoryId,
+          restaurantId,
+        },
       });
 
       if (!category) {
@@ -392,7 +437,7 @@ export const updateFoodItem = async (req, res) => {
     }
 
     if (name !== undefined) {
-      const trimmedName = name.trim();
+      const trimmedName = String(name).trim();
 
       if (!trimmedName) {
         return res.status(400).json({
@@ -403,6 +448,7 @@ export const updateFoodItem = async (req, res) => {
 
       const duplicateFoodItem = await prisma.foodItem.findFirst({
         where: {
+          restaurantId,
           name: { equals: trimmedName },
           categoryId: targetCategoryId,
           NOT: { id },
@@ -422,18 +468,21 @@ export const updateFoodItem = async (req, res) => {
     // IMAGE
     if (req.file) {
       updateData.image = `/uploads/food-items/${req.file.filename}`;
-      console.log("🖼️ New Image:", updateData.image);
     }
 
     // CATEGORY
     if (categoryId !== undefined) {
       updateData.categoryId = categoryId;
 
-      // Moving an item to another category appends it there.
       if (categoryId !== existingFoodItem.categoryId) {
         const lastItem = await prisma.foodItem.aggregate({
-          where: { categoryId },
-          _max: { sortOrder: true },
+          where: {
+            restaurantId,
+            categoryId,
+          },
+          _max: {
+            sortOrder: true,
+          },
         });
 
         updateData.sortOrder = (lastItem._max.sortOrder ?? 0) + 1;
@@ -442,7 +491,7 @@ export const updateFoodItem = async (req, res) => {
 
     // NAME
     if (name !== undefined) {
-      updateData.name = name.trim();
+      updateData.name = String(name).trim();
     }
 
     // RATE
@@ -470,9 +519,19 @@ export const updateFoodItem = async (req, res) => {
         active === true || active === "true";
     }
 
-    const foodItem = await prisma.foodItem.update({
-      where: { id },
+    await prisma.foodItem.updateMany({
+      where: {
+        id,
+        restaurantId,
+      },
       data: updateData,
+    });
+
+    const foodItem = await prisma.foodItem.findFirst({
+      where: {
+        id,
+        restaurantId,
+      },
       include: {
         category: true,
         branchFoodRates: {
@@ -483,15 +542,13 @@ export const updateFoodItem = async (req, res) => {
       },
     });
 
-    console.log("✅ Food Item Updated:", foodItem);
-
     return res.status(200).json({
       success: true,
       message: "Food item updated successfully",
       data: foodItem,
     });
   } catch (error) {
-    console.error("❌ Update food item error:", error);
+    console.error("Update food item error:", error);
 
     return res.status(500).json({
       success: false,
@@ -500,16 +557,24 @@ export const updateFoodItem = async (req, res) => {
   }
 };
 
-// =========================================
-// DELETE / DEACTIVATE FOOD ITEM
-// =========================================
+/*
+|--------------------------------------------------------------------------
+| DELETE / DEACTIVATE FOOD ITEM
+|--------------------------------------------------------------------------
+*/
 
 export const deleteFoodItem = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req, res);
+    if (!restaurantId) return;
+
     const { id } = req.params;
 
-    const existingFoodItem = await prisma.foodItem.findUnique({
-      where: { id },
+    const existingFoodItem = await prisma.foodItem.findFirst({
+      where: {
+        id,
+        restaurantId,
+      },
     });
 
     if (!existingFoodItem) {
@@ -519,9 +584,21 @@ export const deleteFoodItem = async (req, res) => {
       });
     }
 
-    const foodItem = await prisma.foodItem.update({
-      where: { id },
-      data: { active: false },
+    await prisma.foodItem.updateMany({
+      where: {
+        id,
+        restaurantId,
+      },
+      data: {
+        active: false,
+      },
+    });
+
+    const foodItem = await prisma.foodItem.findFirst({
+      where: {
+        id,
+        restaurantId,
+      },
     });
 
     return res.status(200).json({

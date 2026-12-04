@@ -1,8 +1,17 @@
+
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import prisma from "../models/prisma.js";
 
-const JWT_SECRET = process.env.JWT_SECRET || "dev-secret";
+const getJwtSecret = () => {
+  const secret = process.env.JWT_SECRET;
+
+  if (!secret) {
+    throw new Error("JWT_SECRET is not configured");
+  }
+
+  return secret;
+};
 
 export const login = async (req, res) => {
   try {
@@ -15,12 +24,12 @@ export const login = async (req, res) => {
       });
     }
 
+    // Find user and tenant details
     const user = await prisma.user.findUnique({
-      where: {
-        username,
-      },
+      where: { username },
       include: {
         branch: true,
+        restaurant: true,
       },
     });
 
@@ -50,14 +59,78 @@ export const login = async (req, res) => {
       });
     }
 
+    // SUPER ADMIN
+    if (user.role === "SUPER_ADMIN") {
+      // Platform-level user does not require restaurant assignment.
+    }
+
+    // RESTAURANT ADMIN
+    else if (user.role === "ADMIN") {
+      if (!user.restaurantId || !user.restaurant) {
+        return res.status(403).json({
+          success: false,
+          message: "Restaurant is not assigned to this admin",
+        });
+      }
+
+      if (!user.restaurant.active) {
+        return res.status(403).json({
+          success: false,
+          message: "Restaurant account is inactive",
+        });
+      }
+    }
+
+    // BRANCH USER
+    else if (user.role === "BRANCH") {
+      if (!user.restaurantId || !user.branchId || !user.branch) {
+        return res.status(403).json({
+          success: false,
+          message: "Restaurant or branch is not assigned",
+        });
+      }
+
+      if (user.branch.restaurantId !== user.restaurantId) {
+        return res.status(403).json({
+          success: false,
+          message: "Branch does not belong to this restaurant",
+        });
+      }
+
+      if (!user.branch.active) {
+        return res.status(403).json({
+          success: false,
+          message: "Branch is inactive",
+        });
+      }
+
+      if (!user.restaurant || !user.restaurant.active) {
+        return res.status(403).json({
+          success: false,
+          message: "Restaurant account is inactive",
+        });
+      }
+    }
+
+    else {
+      return res.status(403).json({
+        success: false,
+        message: "Invalid user role",
+      });
+    }
+
+    // JWT payload
+    const tokenPayload = {
+      id: user.id,
+      username: user.username,
+      role: user.role,
+      restaurantId: user.restaurantId,
+      branchId: user.branchId,
+    };
+
     const token = jwt.sign(
-      {
-        id: user.id,
-        username: user.username,
-        role: user.role,
-        branchId: user.branchId,
-      },
-      JWT_SECRET,
+      tokenPayload,
+      getJwtSecret(),
       {
         expiresIn: "12h",
       }
@@ -72,18 +145,29 @@ export const login = async (req, res) => {
           id: user.id,
           username: user.username,
           role: user.role,
+          restaurantId: user.restaurantId,
           branchId: user.branchId,
+
+          restaurant: user.restaurant
+            ? {
+              id: user.restaurant.id,
+              name: user.restaurant.name,
+              code: user.restaurant.code,
+              logo: user.restaurant.logo,
+            }
+            : null,
+
           branch: user.branch,
         },
       },
     });
+
   } catch (error) {
     console.error("Login Error:", error);
 
     return res.status(500).json({
       success: false,
       message: "Login failed",
-      error: error.message,
     });
   }
 };

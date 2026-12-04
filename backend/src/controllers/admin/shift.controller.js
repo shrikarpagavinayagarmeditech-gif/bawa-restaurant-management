@@ -1,39 +1,60 @@
+
 import { PrismaClient } from "@prisma/client";
+import { randomUUID } from "crypto";
 
 const prisma = new PrismaClient();
 
+/*
+|--------------------------------------------------------------------------
+| Get authenticated restaurant ID
+|--------------------------------------------------------------------------
+*/
+const getRestaurantId = (req) => {
+  return req.user?.restaurantId || null;
+};
 
-// =========================================
-// CREATE SHIFT
-// =========================================
-
+/*
+|--------------------------------------------------------------------------
+| CREATE SHIFT
+|--------------------------------------------------------------------------
+*/
 export const createShift = async (req, res) => {
   try {
-    const {
-      name,
-      startTime,
-      endTime,
-      isActive,
-    } = req.body;
+    const restaurantId = getRestaurantId(req);
 
-    console.log("📥 Create shift body:", req.body);
-
-    if (!name || !startTime || !endTime) {
-      return res.status(400).json({
+    if (!restaurantId) {
+      return res.status(403).json({
         success: false,
-        message:
-          "Name, start time and end time are required",
+        message: "Restaurant access not assigned",
       });
     }
 
-    const existingShift =
-      await prisma.shift.findFirst({
-        where: {
-          name: {
-            equals: name.trim(),
-          },
-        },
+    const { name, startTime, endTime, isActive } = req.body;
+
+    if (
+      !name ||
+      typeof name !== "string" ||
+      !name.trim() ||
+      !startTime ||
+      !endTime
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Name, start time and end time are required",
       });
+    }
+
+    const shiftName = name.trim();
+
+    // Duplicate check within this restaurant only
+    const existingShift = await prisma.shift.findFirst({
+      where: {
+        restaurantId,
+        name: {
+          equals: shiftName,
+        },
+      },
+    });
 
     if (existingShift) {
       return res.status(409).json({
@@ -42,26 +63,16 @@ export const createShift = async (req, res) => {
       });
     }
 
-    const shift =
-      await prisma.shift.create({
-        data: {
-          name: name.trim(),
-          startTime,
-          endTime,
-
-          // If isActive is not provided,
-          // default to true
-          active:
-            isActive !== undefined
-              ? Boolean(isActive)
-              : true,
-        },
-      });
-
-    console.log(
-      "✅ Shift created:",
-      shift
-    );
+    const shift = await prisma.shift.create({
+      data: {
+        id: randomUUID(),
+        restaurantId,
+        name: shiftName,
+        startTime,
+        endTime,
+        active: isActive !== undefined ? Boolean(isActive) : true,
+      },
+    });
 
     return res.status(201).json({
       success: true,
@@ -69,10 +80,7 @@ export const createShift = async (req, res) => {
       data: shift,
     });
   } catch (error) {
-    console.error(
-      "❌ Create shift error:",
-      error
-    );
+    console.error("Create shift error:", error);
 
     return res.status(500).json({
       success: false,
@@ -81,34 +89,37 @@ export const createShift = async (req, res) => {
   }
 };
 
-
-// =========================================
-// GET ALL SHIFTS
-// =========================================
-
+/*
+|--------------------------------------------------------------------------
+| GET ALL SHIFTS
+|--------------------------------------------------------------------------
+*/
 export const getShifts = async (req, res) => {
   try {
-    const shifts =
-      await prisma.shift.findMany({
-        orderBy: {
-          createdAt: "desc",
-        },
-      });
+    const restaurantId = getRestaurantId(req);
 
-    console.log(
-      "📤 Shifts:",
-      shifts
-    );
+    if (!restaurantId) {
+      return res.status(403).json({
+        success: false,
+        message: "Restaurant access not assigned",
+      });
+    }
+
+    const shifts = await prisma.shift.findMany({
+      where: {
+        restaurantId,
+      },
+      orderBy: {
+        createdAt: "desc",
+      },
+    });
 
     return res.status(200).json({
       success: true,
       data: shifts,
     });
   } catch (error) {
-    console.error(
-      "❌ Get shifts error:",
-      error
-    );
+    console.error("Get shifts error:", error);
 
     return res.status(500).json({
       success: false,
@@ -117,32 +128,37 @@ export const getShifts = async (req, res) => {
   }
 };
 
-
-// =========================================
-// GET SHIFT BY ID
-// =========================================
-
-export const getShiftById = async (
-  req,
-  res
-) => {
+/*
+|--------------------------------------------------------------------------
+| GET SHIFT BY ID
+|--------------------------------------------------------------------------
+*/
+export const getShiftById = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req);
     const { id } = req.params;
 
-    const shift =
-      await prisma.shift.findUnique({
-        where: {
-          id,
-        },
-        include: {
-          orders: {
-            orderBy: {
-              createdAt: "desc",
-            },
-            take: 20,
-          },
-        },
+    if (!restaurantId) {
+      return res.status(403).json({
+        success: false,
+        message: "Restaurant access not assigned",
       });
+    }
+
+    const shift = await prisma.shift.findFirst({
+      where: {
+        id,
+        restaurantId,
+      },
+      include: {
+        orders: {
+          orderBy: {
+            createdAt: "desc",
+          },
+          take: 20,
+        },
+      },
+    });
 
     if (!shift) {
       return res.status(404).json({
@@ -156,10 +172,7 @@ export const getShiftById = async (
       data: shift,
     });
   } catch (error) {
-    console.error(
-      "❌ Get shift error:",
-      error
-    );
+    console.error("Get shift error:", error);
 
     return res.status(500).json({
       success: false,
@@ -168,16 +181,14 @@ export const getShiftById = async (
   }
 };
 
-
-// =========================================
-// UPDATE SHIFT
-// =========================================
-
-export const updateShift = async (
-  req,
-  res
-) => {
+/*
+|--------------------------------------------------------------------------
+| UPDATE SHIFT
+|--------------------------------------------------------------------------
+*/
+export const updateShift = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req);
     const { id } = req.params;
 
     const {
@@ -187,18 +198,20 @@ export const updateShift = async (
       isActive,
     } = req.body;
 
-    console.log(
-      "📥 Update shift:",
-      id,
-      req.body
-    );
-
-    const existingShift =
-      await prisma.shift.findUnique({
-        where: {
-          id,
-        },
+    if (!restaurantId) {
+      return res.status(403).json({
+        success: false,
+        message: "Restaurant access not assigned",
       });
+    }
+
+    // Verify ownership before updating
+    const existingShift = await prisma.shift.findFirst({
+      where: {
+        id,
+        restaurantId,
+      },
+    });
 
     if (!existingShift) {
       return res.status(404).json({
@@ -207,83 +220,75 @@ export const updateShift = async (
       });
     }
 
-
-    // =========================================
-    // DUPLICATE NAME CHECK
-    // =========================================
-
-    if (name) {
-      const duplicateShift =
-        await prisma.shift.findFirst({
-          where: {
-            name: {
-              equals: name.trim(),
-            },
-            NOT: {
-              id,
-            },
-          },
+    // Duplicate name check within the same restaurant
+    if (name !== undefined) {
+      if (typeof name !== "string" || !name.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Shift name cannot be empty",
         });
+      }
+
+      const duplicateShift = await prisma.shift.findFirst({
+        where: {
+          restaurantId,
+          name: {
+            equals: name.trim(),
+          },
+          NOT: {
+            id,
+          },
+        },
+      });
 
       if (duplicateShift) {
         return res.status(409).json({
           success: false,
-          message:
-            "Another shift with this name already exists",
+          message: "Another shift with this name already exists",
         });
       }
     }
 
-
-    // =========================================
-    // BUILD UPDATE DATA
-    // =========================================
-
     const updateData = {};
 
     if (name !== undefined) {
-      updateData.name =
-        name.trim();
+      updateData.name = name.trim();
     }
 
     if (startTime !== undefined) {
-      updateData.startTime =
-        startTime;
+      updateData.startTime = startTime;
     }
 
     if (endTime !== undefined) {
-      updateData.endTime =
-        endTime;
+      updateData.endTime = endTime;
     }
 
-    // IMPORTANT
-    // Frontend sends isActive
-    // Prisma field is active
-
+    // Frontend sends isActive; Prisma field is active
     if (isActive !== undefined) {
-      updateData.active =
-        Boolean(isActive);
+      updateData.active = Boolean(isActive);
     }
 
+    const result = await prisma.shift.updateMany({
+      where: {
+        id,
+        restaurantId,
+      },
+      data: updateData,
+    });
 
-    console.log(
-      "📤 Prisma update data:",
-      updateData
-    );
-
-
-    const shift =
-      await prisma.shift.update({
-        where: {
-          id,
-        },
-        data: updateData,
+    if (result.count === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Shift not found",
       });
+    }
 
-    console.log(
-      "✅ Shift updated:",
-      shift
-    );
+    const shift = await prisma.shift.findFirst({
+      where: {
+        id,
+        restaurantId,
+      },
+    });
 
     return res.status(200).json({
       success: true,
@@ -291,10 +296,7 @@ export const updateShift = async (
       data: shift,
     });
   } catch (error) {
-    console.error(
-      "❌ Update shift error:",
-      error
-    );
+    console.error("Update shift error:", error);
 
     return res.status(500).json({
       success: false,
@@ -303,29 +305,29 @@ export const updateShift = async (
   }
 };
 
-
-// =========================================
-// DELETE / DEACTIVATE SHIFT
-// =========================================
-
-export const deleteShift = async (
-  req,
-  res
-) => {
+/*
+|--------------------------------------------------------------------------
+| DELETE / DEACTIVATE SHIFT
+|--------------------------------------------------------------------------
+*/
+export const deleteShift = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req);
     const { id } = req.params;
 
-    const existingShift =
-      await prisma.shift.findUnique({
-        where: {
-          id,
-        },
-        include: {
-          orders: {
-            take: 1,
-          },
-        },
+    if (!restaurantId) {
+      return res.status(403).json({
+        success: false,
+        message: "Restaurant access not assigned",
       });
+    }
+
+    const existingShift = await prisma.shift.findFirst({
+      where: {
+        id,
+        restaurantId,
+      },
+    });
 
     if (!existingShift) {
       return res.status(404).json({
@@ -334,40 +336,42 @@ export const deleteShift = async (
       });
     }
 
-    // Historical sales must remain linked.
-    // Therefore use soft delete.
+    // Preserve historical orders; deactivate instead of deleting
+    const result = await prisma.shift.updateMany({
+      where: {
+        id,
+        restaurantId,
+      },
+      data: {
+        active: false,
+      },
+    });
 
-    const shift =
-      await prisma.shift.update({
-        where: {
-          id,
-        },
-        data: {
-          active: false,
-        },
+    if (result.count === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Shift not found",
       });
+    }
 
-    console.log(
-      "✅ Shift deactivated:",
-      shift
-    );
+    const shift = await prisma.shift.findFirst({
+      where: {
+        id,
+        restaurantId,
+      },
+    });
 
     return res.status(200).json({
       success: true,
-      message:
-        "Shift deactivated successfully",
+      message: "Shift deactivated successfully",
       data: shift,
     });
   } catch (error) {
-    console.error(
-      "❌ Delete shift error:",
-      error
-    );
+    console.error("Delete shift error:", error);
 
     return res.status(500).json({
       success: false,
-      message:
-        "Failed to deactivate shift",
+      message: "Failed to deactivate shift",
     });
   }
 };

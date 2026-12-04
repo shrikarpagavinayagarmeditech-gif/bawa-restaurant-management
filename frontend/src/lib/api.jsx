@@ -1,23 +1,20 @@
-
-import axios from "axios";
+﻿import axios from "axios";
+import { API_BASE_URL } from "../config/apiConfig.js";
 
 export const api = axios.create({
-    baseURL:
-        import.meta.env.VITE_API_URL ||
-        "https://bawa.quiltoaiapps.com/api",
+  baseURL: API_BASE_URL,
 });
 
 api.interceptors.request.use((config) => {
-    const token = localStorage.getItem("token");
+  const token = localStorage.getItem("token");
 
-    if (token) {
-        config.headers.Authorization = `Bearer ${token}`;
-    }
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
 
-    return config;
+  return config;
 });
 
 export const money = (n) => {
-    return `₹${Number(n || 0).toFixed(2)}`;
+  return `₹${Number(n || 0).toFixed(2)}`;
 };
-
