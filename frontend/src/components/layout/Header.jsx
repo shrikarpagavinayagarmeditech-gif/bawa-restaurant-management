@@ -1,8 +1,15 @@
+
 import React from "react";
 import { getCurrentUser } from "../../controllers/auth.controller";
 
 function Header({ onMenuClick }) {
   const user = getCurrentUser();
+
+  const roleLabels = {
+    SUPER_ADMIN: "SUPER ADMIN",
+    ADMIN: "RESTAURANT ADMIN",
+    BRANCH: "BRANCH USER",
+  };
 
   return (
     <header className="app-header">
@@ -24,7 +31,9 @@ function Header({ onMenuClick }) {
             </h1> */}
 
             <p className="header-subtitle">
-              Restaurant Management
+              {user?.role === "SUPER_ADMIN"
+                ? "Bawa SaaS Platform"
+                : "Restaurant Management"}
             </p>
           </div>
         </div>
@@ -44,18 +53,18 @@ function Header({ onMenuClick }) {
         <div className="header-user">
           <div className="user-info">
             <strong>
-              {user?.username || "Branch"}
+              {user?.username || "User"}
             </strong>
 
             <span>
-              BRANCH
+              {roleLabels[user?.role] || "USER"}
             </span>
           </div>
 
           <div className="user-avatar">
             {user?.username
               ?.charAt(0)
-              ?.toUpperCase() || "B"}
+              ?.toUpperCase() || "U"}
           </div>
         </div>
       </div>

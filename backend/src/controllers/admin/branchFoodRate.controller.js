@@ -1,10 +1,40 @@
+
 import { PrismaClient } from "@prisma/client";
 
 const prisma = new PrismaClient();
 
+/*
+|--------------------------------------------------------------------------
+| TENANT HELPER
+|--------------------------------------------------------------------------
+*/
+
+const getRestaurantId = (req, res) => {
+  const restaurantId = req.user?.restaurantId;
+
+  if (!restaurantId) {
+    res.status(403).json({
+      success: false,
+      message: "Restaurant access is not assigned to this account",
+    });
+
+    return null;
+  }
+
+  return restaurantId;
+};
+
+/*
+|--------------------------------------------------------------------------
+| SET BRANCH FOOD RATE
+|--------------------------------------------------------------------------
+*/
 
 export const setBranchFoodRate = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req, res);
+    if (!restaurantId) return;
+
     const { branchId, foodItemId, rate } = req.body;
 
     if (!branchId || !foodItemId || rate === undefined) {
@@ -16,15 +46,19 @@ export const setBranchFoodRate = async (req, res) => {
 
     const numericRate = Number(rate);
 
-    if (Number.isNaN(numericRate) || numericRate < 0) {
+    if (!Number.isFinite(numericRate) || numericRate < 0) {
       return res.status(400).json({
         success: false,
         message: "Rate must be a valid positive number",
       });
     }
 
-    const branch = await prisma.branch.findUnique({
-      where: { id: branchId },
+    // Branch must belong to the logged-in restaurant.
+    const branch = await prisma.branch.findFirst({
+      where: {
+        id: branchId,
+        restaurantId,
+      },
     });
 
     if (!branch) {
@@ -34,8 +68,12 @@ export const setBranchFoodRate = async (req, res) => {
       });
     }
 
-    const foodItem = await prisma.foodItem.findUnique({
-      where: { id: foodItemId },
+    // Food item must belong to the same restaurant.
+    const foodItem = await prisma.foodItem.findFirst({
+      where: {
+        id: foodItemId,
+        restaurantId,
+      },
     });
 
     if (!foodItem) {
@@ -85,14 +123,24 @@ export const setBranchFoodRate = async (req, res) => {
   }
 };
 
+/*
+|--------------------------------------------------------------------------
+| GET BRANCH FOOD RATES
+|--------------------------------------------------------------------------
+*/
 
 export const getBranchFoodRates = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req, res);
+    if (!restaurantId) return;
+
     const { branchId } = req.params;
 
-    const branch = await prisma.branch.findUnique({
+    // Verify branch ownership before fetching its rates.
+    const branch = await prisma.branch.findFirst({
       where: {
         id: branchId,
+        restaurantId,
       },
     });
 
@@ -105,8 +153,10 @@ export const getBranchFoodRates = async (req, res) => {
 
     const foodItems = await prisma.foodItem.findMany({
       where: {
+        restaurantId,
         active: true,
         category: {
+          restaurantId,
           active: true,
         },
       },
@@ -115,6 +165,9 @@ export const getBranchFoodRates = async (req, res) => {
         branchFoodRates: {
           where: {
             branchId,
+            branch: {
+              restaurantId,
+            },
           },
         },
       },
@@ -160,15 +213,29 @@ export const getBranchFoodRates = async (req, res) => {
   }
 };
 
+/*
+|--------------------------------------------------------------------------
+| DELETE BRANCH FOOD RATE OVERRIDE
+|--------------------------------------------------------------------------
+*/
+
 export const deleteBranchFoodRate = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req, res);
+    if (!restaurantId) return;
+
     const { branchId, foodItemId } = req.params;
 
-    const existingRate = await prisma.branchFoodRate.findUnique({
+    // Verify both records belong to this restaurant.
+    const existingRate = await prisma.branchFoodRate.findFirst({
       where: {
-        branchId_foodItemId: {
-          branchId,
-          foodItemId,
+        branchId,
+        foodItemId,
+        branch: {
+          restaurantId,
+        },
+        fooditem: {
+          restaurantId,
         },
       },
     });
@@ -180,11 +247,15 @@ export const deleteBranchFoodRate = async (req, res) => {
       });
     }
 
-    await prisma.branchFoodRate.delete({
+    await prisma.branchFoodRate.deleteMany({
       where: {
-        branchId_foodItemId: {
-          branchId,
-          foodItemId,
+        branchId,
+        foodItemId,
+        branch: {
+          restaurantId,
+        },
+        fooditem: {
+          restaurantId,
         },
       },
     });

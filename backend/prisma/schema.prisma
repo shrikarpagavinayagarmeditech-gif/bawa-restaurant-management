@@ -1,4 +1,3 @@
-
 generator client {
   provider = "prisma-client-js"
 }
@@ -8,21 +7,111 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model restaurant {
+  id             String                   @id
+  name           String
+  code           String                   @unique(map: "restaurant_code_key")
+  email          String?
+  phone          String?
+  address        String?                  @db.Text
+  logo           String?
+  gstNumber      String?
+  active         Boolean                  @default(true)
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+  moduleAccesses RestaurantModuleAccess[]
+
+  branch            branch[]
+  category          category[]
+  fooditem          FoodItem[]
+  shift             shift[]
+  user              user[]
+  restaurantsetting restaurantsetting?
+
+  // SaaS relations
+  subscriptions RestaurantSubscription[]
+  auditLogs     AuditLog[]
+
+  @@index([active], map: "restaurant_active_idx")
+}
+
+model restaurantsetting {
+  id           String   @id
+  restaurantId String   @unique(map: "RestaurantSetting_restaurantId_key")
+  settings     Json
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  restaurant restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade, map: "RestaurantSetting_restaurantId_fkey")
+}
+
 model branch {
-  id              String            @id @default(cuid())
-  name            String
-  address         String
-  logo            String?
-  phone           String
-  gstNumber       String?
-  active          Boolean           @default(true)
-  createdAt       DateTime          @default(now())
+  id           String   @id
+  name         String
+  address      String
+  logo         String?
+  phone        String
+  gstNumber    String?
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  restaurantId String
+
+  restaurant      restaurant        @relation(fields: [restaurantId], references: [id], onDelete: NoAction, map: "Branch_restaurantId_fkey")
   branchfoodrate  BranchFoodRate[]
+  branchsetting   branchsetting?
   expense         expense[]
   holdsequence    holdsequence[]
   invoicesequence invoicesequence[]
   order           order[]
   user            user[]
+
+  @@index([restaurantId], map: "Branch_restaurantId_idx")
+}
+
+model branchsetting {
+  id        String   @id
+  branchId  String   @unique(map: "BranchSetting_branchId_key")
+  settings  Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  branch branch @relation(fields: [branchId], references: [id], onDelete: Cascade, map: "BranchSetting_branchId_fkey")
+}
+
+model category {
+  id           String   @id
+  name         String
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  restaurantId String
+
+  restaurant restaurant @relation(fields: [restaurantId], references: [id], onDelete: NoAction, map: "Category_restaurantId_fkey")
+  fooditem   FoodItem[]
+
+  @@unique([restaurantId, name], map: "Category_restaurantId_name_key")
+  @@index([restaurantId], map: "Category_restaurantId_idx")
+}
+
+model FoodItem {
+  id           String   @id
+  image        String?
+  categoryId   String
+  name         String
+  rate         Decimal  @db.Decimal(10, 2)
+  description  String?
+  active       Boolean  @default(true)
+  sortOrder    Int      @default(0)
+  createdAt    DateTime @default(now())
+  restaurantId String
+
+  restaurant      restaurant       @relation(fields: [restaurantId], references: [id], onDelete: NoAction, map: "FoodItem_restaurantId_fkey")
+  branchFoodRates BranchFoodRate[]
+  category        category         @relation(fields: [categoryId], references: [id], onDelete: Restrict, map: "FoodItem_categoryId_fkey")
+  orderitem       orderitem[]
+
+  @@index([categoryId], map: "FoodItem_categoryId_idx")
+  @@index([restaurantId], map: "FoodItem_restaurantId_idx")
+  @@map("fooditem")
 }
 
 model BranchFoodRate {
@@ -32,20 +121,13 @@ model BranchFoodRate {
   rate       Decimal  @db.Decimal(10, 2)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
-  branch     branch   @relation(fields: [branchId], references: [id], onDelete: Cascade, map: "BranchFoodRate_branchId_fkey")
-  fooditem   FoodItem @relation(fields: [foodItemId], references: [id], onDelete: Cascade, map: "BranchFoodRate_foodItemId_fkey")
+
+  branch   branch   @relation(fields: [branchId], references: [id], onDelete: Cascade, map: "BranchFoodRate_branchId_fkey")
+  fooditem FoodItem @relation(fields: [foodItemId], references: [id], onDelete: Cascade, map: "BranchFoodRate_foodItemId_fkey")
 
   @@unique([branchId, foodItemId], map: "BranchFoodRate_branchId_foodItemId_key")
   @@index([foodItemId], map: "BranchFoodRate_foodItemId_idx")
   @@map("branchfoodrate")
-}
-
-model category {
-  id        String     @id @default(cuid())
-  name      String     @unique(map: "Category_name_key")
-  active    Boolean    @default(true)
-  createdAt DateTime   @default(now())
-  fooditem  FoodItem[]
 }
 
 model expense {
@@ -55,29 +137,10 @@ model expense {
   amount    Decimal  @db.Decimal(10, 2)
   date      DateTime
   createdAt DateTime @default(now())
-  branch    branch   @relation(fields: [branchId], references: [id], map: "Expense_branchId_fkey")
+
+  branch branch @relation(fields: [branchId], references: [id], map: "Expense_branchId_fkey")
 
   @@index([branchId], map: "Expense_branchId_idx")
-
-}
-
-model FoodItem {
-  id              String           @id @default(cuid())
-  image           String?
-  categoryId      String
-  name            String
-  rate            Decimal          @db.Decimal(10, 2)
-  description     String?
-  active          Boolean          @default(true)
-  sortOrder       Int              @default(0)
-  createdAt       DateTime         @default(now())
-  branchFoodRates BranchFoodRate[]
-  category        category         @relation(fields: [categoryId], references: [id], map: "FoodItem_categoryId_fkey")
-  orderitem       orderitem[]
-
-  @@index([categoryId], map: "FoodItem_categoryId_idx")
-
-  @@map("fooditem")
 }
 
 model holdsequence {
@@ -88,7 +151,8 @@ model holdsequence {
   lastNumber Int      @default(0)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
-  branch     branch   @relation(fields: [branchId], references: [id], onDelete: Cascade, map: "HoldSequence_branchId_fkey")
+
+  branch branch @relation(fields: [branchId], references: [id], onDelete: Cascade, map: "HoldSequence_branchId_fkey")
 
   @@unique([branchId, year, month], map: "HoldSequence_branchId_year_month_key")
 }
@@ -101,7 +165,8 @@ model invoicesequence {
   lastNumber Int      @default(0)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
-  branch     branch   @relation(fields: [branchId], references: [id], onDelete: Cascade, map: "InvoiceSequence_branchId_year_month_key")
+
+  branch branch @relation(fields: [branchId], references: [id], onDelete: Cascade, map: "InvoiceSequence_branchId_fkey")
 
   @@unique([branchId, year, month], map: "InvoiceSequence_branchId_year_month_key")
 }
@@ -127,9 +192,10 @@ model order {
   createdAt          DateTime             @default(now())
   completedAt        DateTime?
   cancelledAt        DateTime?
-  branch             branch               @relation(fields: [branchId], references: [id], map: "Order_branchId_fkey")
-  shift              shift?               @relation(fields: [shiftId], references: [id], map: "Order_shiftId_fkey")
-  orderitem          orderitem[]
+
+  branch    branch      @relation(fields: [branchId], references: [id], map: "Order_branchId_fkey")
+  shift     shift?      @relation(fields: [shiftId], references: [id], map: "Order_shiftId_fkey")
+  orderitem orderitem[]
 
   @@index([branchId], map: "Order_branchId_idx")
   @@index([createdAt], map: "Order_createdAt_idx")
@@ -140,41 +206,289 @@ model order {
 }
 
 model orderitem {
-  id         String   @id @default(cuid())
+  id         String  @id @default(cuid())
   orderId    String
   foodItemId String
   quantity   Int
-  rate       Decimal  @db.Decimal(10, 2)
-  amount     Decimal  @db.Decimal(10, 2)
-  fooditem   FoodItem @relation(fields: [foodItemId], references: [id], map: "OrderItem_foodItemId_fkey")
-  order      order    @relation(fields: [orderId], references: [id], onDelete: Cascade, map: "OrderItem_orderId_fkey")
+  rate       Decimal @db.Decimal(10, 2)
+  amount     Decimal @db.Decimal(10, 2)
+
+  fooditem FoodItem @relation(fields: [foodItemId], references: [id], map: "OrderItem_foodItemId_fkey")
+  order    order    @relation(fields: [orderId], references: [id], onDelete: Cascade, map: "OrderItem_orderId_fkey")
 
   @@index([foodItemId], map: "OrderItem_foodItemId_idx")
   @@index([orderId], map: "OrderItem_orderId_idx")
 }
 
 model shift {
-  id        String   @id @default(cuid())
-  name      String
-  startTime String
-  endTime   String
-  active    Boolean  @default(true)
-  createdAt DateTime @default(now())
-  order     order[]
+  id           String   @id
+  name         String
+  startTime    String
+  endTime      String
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  restaurantId String
+
+  restaurant restaurant @relation(fields: [restaurantId], references: [id], onDelete: NoAction, map: "Shift_restaurantId_fkey")
+  order      order[]
+
+  @@index([restaurantId], map: "Shift_restaurantId_idx")
 }
 
 model user {
-  id           String    @id @default(cuid())
-  username     String    @unique(map: "User_username_key")
-  passwordHash String
-  role         user_role
-  active       Boolean   @default(true)
-  branchId     String?
-  createdAt    DateTime  @default(now())
-  branch       branch?   @relation(fields: [branchId], references: [id], map: "User_branchId_fkey")
+  id                    String                   @id @default(cuid())
+  username              String                   @unique(map: "User_username_key")
+  passwordHash          String
+  role                  user_role
+  active                Boolean                  @default(true)
+  branchId              String?
+  createdAt             DateTime                 @default(now())
+  restaurantId          String?
+  grantedModuleAccesses RestaurantModuleAccess[] @relation("ModuleAccessGrantedBy")
+
+  branch     branch?     @relation(fields: [branchId], references: [id], onDelete: SetNull, map: "User_branchId_fkey")
+  restaurant restaurant? @relation(fields: [restaurantId], references: [id], onDelete: NoAction, map: "User_restaurantId_fkey")
+
+  auditLogs AuditLog[] @relation("AuditActor")
 
   @@index([branchId], map: "User_branchId_idx")
+  @@index([restaurantId], map: "User_restaurantId_idx")
 }
+
+// =====================================================
+// SAAS PLAN MANAGEMENT
+// =====================================================
+
+model SaasPlan {
+  id           String   @id @default(cuid())
+  name         String
+  code         String   @unique
+  description  String?  @db.Text
+  monthlyPrice Decimal  @default(0.00) @db.Decimal(10, 2)
+  yearlyPrice  Decimal  @default(0.00) @db.Decimal(10, 2)
+  currency     String   @default("INR")
+  maxBranches  Int?
+  maxUsers     Int?
+  trialDays    Int      @default(0)
+  active       Boolean  @default(true)
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  planModules   PlanModule[]
+  subscriptions RestaurantSubscription[]
+}
+
+// =====================================================
+// SAAS MODULE CATALOG
+// =====================================================
+
+model SaasModule {
+  id                 String                   @id @default(cuid())
+  name               String
+  code               String                   @unique
+  description        String?                  @db.Text
+  monthlyPrice       Decimal                  @default(0.00) @db.Decimal(10, 2)
+  yearlyPrice        Decimal                  @default(0.00) @db.Decimal(10, 2)
+  active             Boolean                  @default(true)
+  isCore             Boolean                  @default(false)
+  displayOrder       Int                      @default(0)
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+  restaurantAccesses RestaurantModuleAccess[]
+
+  planModules        PlanModule[]
+  subscriptionAddons SubscriptionAddon[]
+}
+
+// =====================================================
+// PLAN MODULE MAPPING
+// =====================================================
+
+model PlanModule {
+  id        String   @id @default(cuid())
+  planId    String
+  moduleId  String
+  createdAt DateTime @default(now())
+
+  plan   SaasPlan   @relation(fields: [planId], references: [id], onDelete: Cascade)
+  module SaasModule @relation(fields: [moduleId], references: [id], onDelete: Restrict)
+
+  @@unique([planId, moduleId])
+  @@index([moduleId])
+}
+
+// =====================================================
+// RESTAURANT SUBSCRIPTIONS
+// =====================================================
+
+model RestaurantSubscription {
+  id           String @id @default(cuid())
+  restaurantId String
+  planId       String
+
+  billingCycle subscription_billing_cycle
+  status       subscription_status        @default(PENDING)
+
+  startDate   DateTime?
+  endDate     DateTime?
+  graceEndsAt DateTime?
+
+  amount   Decimal @db.Decimal(10, 2)
+  currency String  @default("INR")
+
+  autoRenew Boolean @default(false)
+  notes     String? @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  restaurant restaurant @relation(fields: [restaurantId], references: [id], onDelete: NoAction)
+  plan       SaasPlan   @relation(fields: [planId], references: [id], onDelete: Restrict)
+
+  payments Payment[]
+  addons   SubscriptionAddon[]
+
+  @@index([restaurantId])
+  @@index([planId])
+  @@index([status])
+  @@index([endDate])
+}
+
+// =====================================================
+// INDIVIDUAL MODULE ADD-ONS
+// =====================================================
+
+model SubscriptionAddon {
+  id             String @id @default(cuid())
+  subscriptionId String
+  moduleId       String
+
+  amount   Decimal @db.Decimal(10, 2)
+  quantity Int     @default(1)
+
+  startDate DateTime?
+  endDate   DateTime?
+  active    Boolean   @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  subscription RestaurantSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  module       SaasModule             @relation(fields: [moduleId], references: [id], onDelete: Restrict)
+
+  @@unique([subscriptionId, moduleId])
+  @@index([moduleId])
+}
+
+// =====================================================
+// SUBSCRIPTION PAYMENTS
+// =====================================================
+
+model Payment {
+  id             String @id @default(cuid())
+  subscriptionId String
+
+  amount   Decimal @db.Decimal(10, 2)
+  currency String  @default("INR")
+
+  method payment_method
+  status payment_status @default(PENDING)
+
+  transactionRef   String?
+  gatewayOrderId   String? @unique
+  gatewayPaymentId String? @unique
+
+  proofUrl String?
+  notes    String? @db.Text
+
+  receivedBy String?
+
+  verifiedBy String?
+  verifiedAt DateTime?
+
+  paidAt    DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  subscription RestaurantSubscription @relation(fields: [subscriptionId], references: [id], onDelete: NoAction)
+
+  @@index([subscriptionId])
+  @@index([status])
+  @@index([method])
+}
+
+// =====================================================
+// PLATFORM & RESTAURANT AUDIT LOGS
+// =====================================================
+
+model AuditLog {
+  id           String  @id @default(cuid())
+  restaurantId String?
+  actorUserId  String?
+
+  action      String
+  entity      String
+  entityId    String?
+  description String? @db.Text
+  metadata    Json?
+
+  ipAddress String?
+  userAgent String?
+
+  createdAt DateTime @default(now())
+
+  restaurant restaurant? @relation(fields: [restaurantId], references: [id], onDelete: NoAction)
+  actor      user?       @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([restaurantId])
+  @@index([actorUserId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+model SystemSetting {
+  id           String   @id @default(cuid())
+  settingKey   String   @unique
+  settingGroup String
+  settingValue Json
+  description  String?  @db.Text
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([settingGroup])
+  @@map("system_settings")
+}
+
+// =====================================================
+// RESTAURANT-SPECIFIC MODULE ACCESS OVERRIDES
+// =====================================================
+
+model RestaurantModuleAccess {
+  id              String    @id @default(cuid())
+  restaurantId    String
+  moduleId        String
+  enabled         Boolean   @default(true)
+  reason          String?   @db.Text
+  expiresAt       DateTime?
+  grantedByUserId String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  restaurant restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  module     SaasModule @relation(fields: [moduleId], references: [id], onDelete: Restrict)
+  grantedBy  user?      @relation("ModuleAccessGrantedBy", fields: [grantedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([restaurantId, moduleId])
+  @@index([moduleId])
+  @@index([enabled])
+  @@index([expiresAt])
+  @@map("restaurant_module_access")
+}
+
+// =====================================================
+// EXISTING ENUMS
+// =====================================================
 
 enum order_status {
   DRAFT
@@ -183,6 +497,7 @@ enum order_status {
 }
 
 enum user_role {
+  SUPER_ADMIN
   ADMIN
   BRANCH
 }
@@ -191,4 +506,39 @@ enum order_paymentMethod {
   CASH
   UPI
   SPLIT
+}
+
+// =====================================================
+// SAAS ENUMS
+// =====================================================
+
+enum subscription_billing_cycle {
+  MONTHLY
+  YEARLY
+}
+
+enum subscription_status {
+  PENDING
+  TRIAL
+  ACTIVE
+  GRACE
+  READ_ONLY
+  CANCELLED
+  EXPIRED
+}
+
+enum payment_method {
+  CASH
+  MANUAL_UPI
+  BANK_TRANSFER
+  ONLINE_GATEWAY
+}
+
+enum payment_status {
+  PENDING
+  SUBMITTED
+  VERIFIED
+  REJECTED
+  FAILED
+  REFUNDED
 }

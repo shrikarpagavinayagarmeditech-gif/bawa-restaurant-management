@@ -10,6 +10,19 @@ import ProtectedRoute from "./components/layout/ProtectedRoute";
 import AppLayout from "./components/layout/AppLayout";
 
 // =====================================================
+// SUPER ADMIN PAGES
+// =====================================================
+
+import SuperAdminDashboard from "./pages/superadmin/SuperAdminDashboard";
+import Plans from "./pages/superadmin/Plans";
+import Modules from "./pages/superadmin/Modules";
+import PlanModules from "./pages/superadmin/PlanModules";
+import Subscriptions from "./pages/superadmin/Subscriptions";
+import Payments from "./pages/superadmin/Payments";
+import SystemSettings from "./pages/superadmin/SystemSettings";
+import RestaurantModuleAccess from "./pages/superadmin/RestaurantModuleAccess";
+
+// =====================================================
 // ADMIN PAGES
 // =====================================================
 
@@ -43,6 +56,8 @@ import BranchWiseReport from "./pages/admin/reports/BranchWiseReport";
 import BranchComparisonReport from "./pages/admin/reports/BranchComparison";
 
 import OutstandingReport from "./pages/admin/reports/OutstandingReport";
+
+import AdminSettings from "./pages/admin/settings/AdminSettings";
 // =====================================================
 // BRANCH PAGES
 // =====================================================
@@ -87,6 +102,60 @@ function App() {
           path="/login"
           element={<Login />}
         />
+
+        {/* =================================================
+    SUPER ADMIN ROUTES
+================================================= */}
+
+<Route
+  element={
+    <ProtectedRoute
+      allowedRoles={["SUPER_ADMIN"]}
+    />
+  }
+>
+  <Route element={<AppLayout />}>
+    <Route
+      path="/superadmin/dashboard"
+      element={<SuperAdminDashboard />}
+    />
+    <Route
+  path="/superadmin/plans"
+  element={<Plans />}
+/>
+
+<Route
+  path="/superadmin/modules"
+  element={<Modules />}
+/>
+
+<Route
+  path="/superadmin/plan-modules"
+  element={<PlanModules />}
+/>
+
+<Route
+  path="/superadmin/subscriptions"
+  element={<Subscriptions />}
+/>
+
+<Route
+  path="/superadmin/payments"
+  element={<Payments />}
+/>
+
+<Route
+  path="/superadmin/system-settings"
+  element={<SystemSettings />}
+/>
+
+<Route
+    path="/superadmin/restaurants/:id/module-access"
+    element={<RestaurantModuleAccess />}
+/>
+
+  </Route>
+</Route>
 
 
         {/* =================================================
@@ -290,6 +359,13 @@ function App() {
 <Route
   path="/admin/outstanding-report"
   element={<OutstandingReport />}
+/>
+
+{/* RESTAURANT & BRANCH SETTINGS */}
+
+<Route
+  path="/admin/settings"
+  element={<AdminSettings />}
 />
 
           </Route>

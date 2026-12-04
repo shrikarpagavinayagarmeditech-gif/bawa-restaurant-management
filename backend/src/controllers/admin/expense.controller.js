@@ -1,8 +1,66 @@
+
 import prisma from "../../models/prisma.js";
 
+/*
+|--------------------------------------------------------------------------
+| GET AUTHENTICATED RESTAURANT
+|--------------------------------------------------------------------------
+*/
+const getRestaurantId = (req) => {
+  return req.user?.restaurantId || null;
+};
+
+
+const getBranchUserId = (req) => {
+  if (req.user?.role !== "BRANCH") return null;
+  return req.user?.branchId || null;
+};
+
+const getEffectiveBranchId = (req, requestedBranchId) => {
+  return getBranchUserId(req) || requestedBranchId;
+};
+
+
+/*
+|--------------------------------------------------------------------------
+| VALIDATE BRANCH OWNERSHIP
+|--------------------------------------------------------------------------
+*/
+const getRestaurantBranch = async (branchId, restaurantId) => {
+  return prisma.branch.findFirst({
+    where: {
+      id: branchId,
+      restaurantId,
+      active: true,
+    },
+  });
+};
+
+/*
+|--------------------------------------------------------------------------
+| CREATE EXPENSE
+|--------------------------------------------------------------------------
+*/
 export const createExpense = async (req, res) => {
   try {
-    const { branchId, category, amount, date } = req.body;
+    const restaurantId = getRestaurantId(req);
+
+    if (!restaurantId) {
+      return res.status(403).json({
+        success: false,
+        message: "Restaurant access not assigned",
+      });
+    }
+
+    const { category, amount, date } = req.body;
+    const branchId = getEffectiveBranchId(req, req.body.branchId);
+
+    if (!branchId) {
+      return res.status(403).json({
+        success: false,
+        message: "Branch access not assigned",
+      });
+    }
 
     if (!branchId) {
       return res.status(400).json({
@@ -11,35 +69,47 @@ export const createExpense = async (req, res) => {
       });
     }
 
-    if (!category || !category.trim()) {
+    if (typeof category !== "string" || !category.trim()) {
       return res.status(400).json({
         success: false,
         message: "Expense category is required",
       });
     }
 
-    if (amount === undefined || Number(amount) <= 0) {
+    const numericAmount = Number(amount);
+
+    if (
+      amount === undefined ||
+      amount === null ||
+      amount === "" ||
+      !Number.isFinite(numericAmount) ||
+      numericAmount <= 0
+    ) {
       return res.status(400).json({
         success: false,
         message: "Amount must be greater than 0",
       });
     }
 
-    if (!date || Number.isNaN(new Date(date).getTime())) {
+    const expenseDate = new Date(date);
+
+    if (!date || Number.isNaN(expenseDate.getTime())) {
       return res.status(400).json({
         success: false,
         message: "Valid date is required",
       });
     }
 
-    const branch = await prisma.branch.findUnique({
-      where: { id: branchId },
-    });
+    // Verify that the branch belongs to this restaurant
+    const branch = await getRestaurantBranch(
+      branchId,
+      restaurantId
+    );
 
     if (!branch) {
       return res.status(404).json({
         success: false,
-        message: "Branch not found",
+        message: "Active branch not found in your restaurant",
       });
     }
 
@@ -47,8 +117,8 @@ export const createExpense = async (req, res) => {
       data: {
         branchId,
         category: category.trim(),
-        amount: Number(amount),
-        date: new Date(date),
+        amount: numericAmount,
+        date: expenseDate,
       },
       include: {
         branch: true,
@@ -70,13 +140,55 @@ export const createExpense = async (req, res) => {
   }
 };
 
+/*
+|--------------------------------------------------------------------------
+| GET ALL EXPENSES
+|--------------------------------------------------------------------------
+*/
 export const getExpenses = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req);
+
+    if (!restaurantId) {
+      return res.status(403).json({
+        success: false,
+        message: "Restaurant access not assigned",
+      });
+    }
+
     const { branchId, from, to, category } = req.query;
 
-    const where = {};
+    // Every query is restricted to the authenticated restaurant
+    const where = {
+      branch: {
+        is: {
+          restaurantId,
+        },
+      },
+    };
 
-    if (branchId) {
+    const assignedBranchId = getBranchUserId(req);
+
+    if (assignedBranchId) {
+      where.branchId = assignedBranchId;
+    }
+
+    if (branchId && !assignedBranchId) {
+      // Confirm requested branch belongs to this restaurant
+      const branch = await prisma.branch.findFirst({
+        where: {
+          id: branchId,
+          restaurantId,
+        },
+      });
+
+      if (!branch) {
+        return res.status(404).json({
+          success: false,
+          message: "Branch not found",
+        });
+      }
+
       where.branchId = branchId;
     }
 
@@ -90,13 +202,29 @@ export const getExpenses = async (req, res) => {
       where.date = {};
 
       if (from) {
-        where.date.gte = new Date(`${from}T00:00:00`);
+        const startDate = new Date(`${from}T00:00:00`);
+
+        if (Number.isNaN(startDate.getTime())) {
+          return res.status(400).json({
+            success: false,
+            message: "Invalid start date",
+          });
+        }
+
+        where.date.gte = startDate;
       }
 
       if (to) {
         const endDate = new Date(`${to}T00:00:00`);
-        endDate.setDate(endDate.getDate() + 1);
 
+        if (Number.isNaN(endDate.getTime())) {
+          return res.status(400).json({
+            success: false,
+            message: "Invalid end date",
+          });
+        }
+
+        endDate.setDate(endDate.getDate() + 1);
         where.date.lt = endDate;
       }
     }
@@ -132,12 +260,35 @@ export const getExpenses = async (req, res) => {
   }
 };
 
+/*
+|--------------------------------------------------------------------------
+| GET EXPENSE BY ID
+|--------------------------------------------------------------------------
+*/
 export const getExpenseById = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req);
     const { id } = req.params;
 
-    const expense = await prisma.expense.findUnique({
-      where: { id },
+    if (!restaurantId) {
+      return res.status(403).json({
+        success: false,
+        message: "Restaurant access not assigned",
+      });
+    }
+
+    const expense = await prisma.expense.findFirst({
+      where: {
+        id,
+        branch: {
+          is: {
+            restaurantId,
+          },
+        },
+        ...(getBranchUserId(req)
+          ? { branchId: getBranchUserId(req) }
+          : {}),
+      },
       include: {
         branch: true,
       },
@@ -164,13 +315,46 @@ export const getExpenseById = async (req, res) => {
   }
 };
 
+/*
+|--------------------------------------------------------------------------
+| UPDATE EXPENSE
+|--------------------------------------------------------------------------
+*/
 export const updateExpense = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req);
     const { id } = req.params;
-    const { branchId, category, amount, date } = req.body;
 
-    const existingExpense = await prisma.expense.findUnique({
-      where: { id },
+    const { category, amount, date } = req.body;
+    const branchId = getEffectiveBranchId(req, req.body.branchId);
+
+    if (!branchId) {
+      return res.status(403).json({
+        success: false,
+        message: "Branch access not assigned",
+      });
+    }
+
+    if (!restaurantId) {
+      return res.status(403).json({
+        success: false,
+        message: "Restaurant access not assigned",
+      });
+    }
+
+    // Find expense only inside authenticated restaurant
+    const existingExpense = await prisma.expense.findFirst({
+      where: {
+        id,
+        branch: {
+          is: {
+            restaurantId,
+          },
+        },
+        ...(getBranchUserId(req)
+          ? { branchId: getBranchUserId(req) }
+          : {}),
+      },
     });
 
     if (!existingExpense) {
@@ -187,45 +371,82 @@ export const updateExpense = async (req, res) => {
       });
     }
 
-    if (!category || !category.trim()) {
+    if (typeof category !== "string" || !category.trim()) {
       return res.status(400).json({
         success: false,
         message: "Expense category is required",
       });
     }
 
-    if (amount === undefined || Number(amount) <= 0) {
+    const numericAmount = Number(amount);
+
+    if (
+      amount === undefined ||
+      amount === null ||
+      amount === "" ||
+      !Number.isFinite(numericAmount) ||
+      numericAmount <= 0
+    ) {
       return res.status(400).json({
         success: false,
         message: "Amount must be greater than 0",
       });
     }
 
-    if (!date || Number.isNaN(new Date(date).getTime())) {
+    const expenseDate = new Date(date);
+
+    if (!date || Number.isNaN(expenseDate.getTime())) {
       return res.status(400).json({
         success: false,
         message: "Valid date is required",
       });
     }
 
-    const branch = await prisma.branch.findUnique({
-      where: { id: branchId },
-    });
+    // Prevent moving an expense to another restaurant's branch
+    const branch = await getRestaurantBranch(
+      branchId,
+      restaurantId
+    );
 
     if (!branch) {
       return res.status(404).json({
         success: false,
-        message: "Branch not found",
+        message: "Active branch not found in your restaurant",
       });
     }
 
-    const expense = await prisma.expense.update({
-      where: { id },
+    const result = await prisma.expense.updateMany({
+      where: {
+        id,
+        branch: {
+          is: {
+            restaurantId,
+          },
+        },
+      },
       data: {
         branchId,
         category: category.trim(),
-        amount: Number(amount),
-        date: new Date(date),
+        amount: numericAmount,
+        date: expenseDate,
+      },
+    });
+
+    if (result.count === 0) {
+      return res.status(404).json({
+        success: false,
+        message: "Expense not found",
+      });
+    }
+
+    const expense = await prisma.expense.findFirst({
+      where: {
+        id,
+        branch: {
+          is: {
+            restaurantId,
+          },
+        },
       },
       include: {
         branch: true,
@@ -247,12 +468,35 @@ export const updateExpense = async (req, res) => {
   }
 };
 
+/*
+|--------------------------------------------------------------------------
+| DELETE EXPENSE
+|--------------------------------------------------------------------------
+*/
 export const deleteExpense = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req);
     const { id } = req.params;
 
-    const expense = await prisma.expense.findUnique({
-      where: { id },
+    if (!restaurantId) {
+      return res.status(403).json({
+        success: false,
+        message: "Restaurant access not assigned",
+      });
+    }
+
+    const expense = await prisma.expense.findFirst({
+      where: {
+        id,
+        branch: {
+          is: {
+            restaurantId,
+          },
+        },
+        ...(getBranchUserId(req)
+          ? { branchId: getBranchUserId(req) }
+          : {}),
+      },
     });
 
     if (!expense) {
@@ -262,8 +506,15 @@ export const deleteExpense = async (req, res) => {
       });
     }
 
-    await prisma.expense.delete({
-      where: { id },
+    await prisma.expense.deleteMany({
+      where: {
+        id,
+        branch: {
+          is: {
+            restaurantId,
+          },
+        },
+      },
     });
 
     return res.status(200).json({

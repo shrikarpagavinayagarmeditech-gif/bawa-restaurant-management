@@ -11,6 +11,44 @@ function Sidebar({ isOpen, onClose }) {
   console.log("👤 Sidebar user:", user);
   console.log("🔐 Sidebar role:", role);
 
+  const superAdminMenuItems = [
+    {
+        label: "Platform Dashboard",
+        path: "/superadmin/dashboard",
+        icon: "▦",
+    },
+    {
+        label: "Plans",
+        path: "/superadmin/plans",
+        icon: "₹",
+    },
+    {
+        label: "Modules",
+        path: "/superadmin/modules",
+        icon: "▣",
+    },
+    {
+        label: "Plan Modules",
+        path: "/superadmin/plan-modules",
+        icon: "▤",
+    },
+    {
+        label: "Subscriptions",
+        path: "/superadmin/subscriptions",
+        icon: "◷",
+    },
+    {
+        label: "Payments",
+        path: "/superadmin/payments",
+        icon: "₹",
+    },
+    {
+  label: "System Settings",
+  path: "/superadmin/system-settings",
+  icon: "⚙",
+},
+];
+
   const adminMenuItems = [
     {
       label: "Dashboard",
@@ -57,6 +95,13 @@ function Sidebar({ isOpen, onClose }) {
       path: "/admin/reports",
       icon: "▥",
     },
+
+    {
+  label: "Settings",
+  path: "/admin/settings",
+  icon: "⚙",
+},
+
   ];
 
   const branchMenuItems = [
@@ -78,7 +123,9 @@ function Sidebar({ isOpen, onClose }) {
   ];
 
   const menuItems =
-    role === "ADMIN"
+  role === "SUPER_ADMIN"
+    ? superAdminMenuItems
+    : role === "ADMIN"
       ? adminMenuItems
       : role === "BRANCH"
         ? branchMenuItems
@@ -149,9 +196,9 @@ function Sidebar({ isOpen, onClose }) {
         {/* Menu */}
         <nav className="sidebar-menu">
 
-          <p className="menu-title">
-            MAIN MENU
-          </p>
+        <p className="menu-title">
+  {role === "SUPER_ADMIN" ? "PLATFORM MENU" : "MAIN MENU"}
+</p>
 
           {menuItems.map((item) => (
             <NavLink

@@ -1,3 +1,4 @@
+
 import express from "express";
 
 import {
@@ -10,13 +11,13 @@ import {
 
 import {
   authMiddleware,
-  adminOnly,
+  branchOnly,
 } from "../../middleware/auth.middleware.js";
 
 const router = express.Router();
 
 router.use(authMiddleware);
-router.use(adminOnly);
+router.use(branchOnly);
 
 router.post("/", createExpense);
 router.get("/", getExpenses);

@@ -7,9 +7,10 @@ import {
 /**
  * Get active shift
  */
-async function getActiveShift() {
+async function getActiveShift(restaurantId) {
   return await prisma.shift.findFirst({
     where: {
+      restaurantId,
       active: true,
     },
     orderBy: {
@@ -18,34 +19,83 @@ async function getActiveShift() {
   });
 }
 
+async function validateBranchAccess(branchId, restaurantId) {
+  if (!branchId || !restaurantId) {
+    return false;
+  }
+
+  const branch = await prisma.branch.findFirst({
+    where: {
+      id: branchId,
+      restaurantId,
+      active: true,
+    },
+    select: {
+      id: true,
+      restaurantId: true,
+    },
+  });
+
+  return Boolean(branch);
+}
+
+async function requireBranchAccess(req, res) {
+  const branchId = req.user?.branchId;
+  const restaurantId = req.user?.restaurantId;
+
+  const valid = await validateBranchAccess(
+    branchId,
+    restaurantId
+  );
+
+  if (!valid) {
+    res.status(403).json({
+      success: false,
+      message: "Branch access denied",
+    });
+
+    return null;
+  }
+
+  return { branchId, restaurantId };
+}
+
 /**
  * Get effective food rate for a branch.
  *
  * Branch-specific rate is used if available.
  * Otherwise default FoodItem rate is used.
  */
-async function getFoodRate(branchId, foodItemId) {
-  const branchRate = await prisma.branchFoodRate.findUnique({
+async function getFoodRate(branchId, restaurantId, foodItemId) {
+  // Verify the food item belongs to this restaurant
+  const foodItem = await prisma.foodItem.findFirst({
     where: {
-      branchId_foodItemId: {
-        branchId,
-        foodItemId,
+      id: foodItemId,
+      restaurantId,
+      active: true,
+    },
+  });
+
+  if (!foodItem) {
+    throw new Error(`Food item not found: ${foodItemId}`);
+  }
+
+  // Verify the branch-specific rate belongs to this branch
+  const branchRate = await prisma.branchFoodRate.findFirst({
+    where: {
+      branchId,
+      foodItemId,
+      branch: {
+        is: {
+          restaurantId,
+          active: true,
+        },
       },
     },
   });
 
   if (branchRate) {
     return Number(branchRate.rate);
-  }
-
-  const foodItem = await prisma.foodItem.findUnique({
-    where: {
-      id: foodItemId,
-    },
-  });
-
-  if (!foodItem) {
-    throw new Error(`Food item not found: ${foodItemId}`);
   }
 
   return Number(foodItem.rate);
@@ -151,7 +201,7 @@ function validatePayment(
 /**
  * Build order items with current branch rates
  */
-async function prepareOrderItems(branchId, items) {
+async function prepareOrderItems(branchId, restaurantId, items) {
   if (!Array.isArray(items) || items.length === 0) {
     throw new Error("At least one food item is required");
   }
@@ -170,7 +220,11 @@ async function prepareOrderItems(branchId, items) {
       throw new Error("Quantity must be a positive integer");
     }
 
-    const rate = await getFoodRate(branchId, foodItemId);
+    const rate = await getFoodRate(
+      branchId,
+      restaurantId,
+      foodItemId
+    );
 
     const amount = Number((rate * quantity).toFixed(2));
 
@@ -195,14 +249,10 @@ async function prepareOrderItems(branchId, items) {
 
 export async function holdBill(req, res) {
   try {
-    const branchId = req.user.branchId;
+    const access = await requireBranchAccess(req, res);
+    if (!access) return;
 
-    if (!branchId) {
-      return res.status(400).json({
-        success: false,
-        message: "Branch user is not linked to a branch",
-      });
-    }
+    const { branchId, restaurantId } = access;
 
     const {
       items,
@@ -211,6 +261,7 @@ export async function holdBill(req, res) {
 
     const preparedItems = await prepareOrderItems(
       branchId,
+      req.user.restaurantId,
       items
     );
 
@@ -219,7 +270,7 @@ export async function holdBill(req, res) {
       discountAmount
     );
 
-    const shift = await getActiveShift();
+    const shift = await getActiveShift(req.user.restaurantId);
 
     const result = await prisma.$transaction(async (tx) => {
       const holdNumber = await generateHoldNumber(
@@ -293,11 +344,19 @@ export async function holdBill(req, res) {
 
 export async function getHeldBills(req, res) {
   try {
-    const branchId = req.user.branchId;
+    const access = await requireBranchAccess(req, res);
+    if (!access) return;
+
+    const { branchId, restaurantId } = access;
 
     const orders = await prisma.order.findMany({
       where: {
         branchId,
+        branch: {
+          is: {
+            restaurantId,
+          },
+        },
         status: "DRAFT",
         holdNumber: {
           not: null,
@@ -338,16 +397,23 @@ export async function getHeldBills(req, res) {
  */
 export async function getDraftBill(req, res) {
   try {
-    const branchId = req.user.branchId;
+    const access = await requireBranchAccess(req, res);
+    if (!access) return;
+
+    const { branchId, restaurantId } = access;
     const { id } = req.params;
 
     const order = await prisma.order.findFirst({
       where: {
         id,
         branchId,
+        branch: {
+          is: {
+            restaurantId,
+          },
+        },
         status: "DRAFT",
       },
-
       include: {
         orderitem: {
           include: {
@@ -384,7 +450,10 @@ export async function getDraftBill(req, res) {
  */
 export async function updateDraftBill(req, res) {
   try {
-    const branchId = req.user.branchId;
+    const access = await requireBranchAccess(req, res);
+    if (!access) return;
+
+    const { branchId, restaurantId } = access;
     const { id } = req.params;
 
     const {
@@ -396,6 +465,11 @@ export async function updateDraftBill(req, res) {
       where: {
         id,
         branchId,
+        branch: {
+          is: {
+            restaurantId,
+          },
+        },
         status: "DRAFT",
       },
     });
@@ -409,6 +483,7 @@ export async function updateDraftBill(req, res) {
 
     const preparedItems = await prepareOrderItems(
       branchId,
+      req.user.restaurantId,
       items
     );
 
@@ -480,7 +555,10 @@ export async function updateDraftBill(req, res) {
  */
 export async function completeBill(req, res) {
   try {
-    const branchId = req.user.branchId;
+    const access = await requireBranchAccess(req, res);
+    if (!access) return;
+
+    const { branchId, restaurantId } = access;
     const { id } = req.params;
 
     const {
@@ -493,6 +571,11 @@ export async function completeBill(req, res) {
       where: {
         id,
         branchId,
+        branch: {
+          is: {
+            restaurantId,
+          },
+        },
         status: "DRAFT",
       },
       include: {
@@ -588,7 +671,10 @@ export async function completeBill(req, res) {
  */
 export async function cancelBill(req, res) {
   try {
-    const branchId = req.user.branchId;
+    const access = await requireBranchAccess(req, res);
+    if (!access) return;
+
+    const { branchId, restaurantId } = access;
     const { id } = req.params;
 
     const {
@@ -606,6 +692,11 @@ export async function cancelBill(req, res) {
       where: {
         id,
         branchId,
+        branch: {
+          is: {
+            restaurantId,
+          },
+        },
         status: "DRAFT",
       },
     });
@@ -653,7 +744,10 @@ export async function cancelBill(req, res) {
  */
 export async function getTodaySummary(req, res) {
   try {
-    const branchId = req.user.branchId;
+    const access = await requireBranchAccess(req, res);
+    if (!access) return;
+
+    const { branchId, restaurantId } = access;
 
     const startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);
@@ -664,6 +758,11 @@ export async function getTodaySummary(req, res) {
     const completedOrders = await prisma.order.findMany({
       where: {
         branchId,
+        branch: {
+          is: {
+            restaurantId,
+          },
+        },
         status: "COMPLETED",
         completedAt: {
           gte: startOfDay,
@@ -698,6 +797,11 @@ export async function getTodaySummary(req, res) {
     const expenses = await prisma.expense.findMany({
       where: {
         branchId,
+        branch: {
+          is: {
+            restaurantId,
+          },
+        },
         date: {
           gte: startOfDay,
           lte: endOfDay,

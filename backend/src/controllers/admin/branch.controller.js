@@ -1,13 +1,42 @@
+
 import bcrypt from "bcryptjs";
 import { PrismaClient, Prisma } from "@prisma/client";
+import { randomUUID } from "crypto";
 
 const prisma = new PrismaClient();
 
-/**
- * Create Branch
- */
+/*
+|--------------------------------------------------------------------------
+| RESTAURANT TENANT HELPER
+|--------------------------------------------------------------------------
+*/
+
+const getRestaurantId = (req, res) => {
+  const restaurantId = req.user?.restaurantId;
+
+  if (!restaurantId) {
+    res.status(403).json({
+      success: false,
+      message: "Restaurant access is not assigned to this account",
+    });
+
+    return null;
+  }
+
+  return restaurantId;
+};
+
+/*
+|--------------------------------------------------------------------------
+| CREATE BRANCH
+|--------------------------------------------------------------------------
+*/
+
 export const createBranch = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req, res);
+    if (!restaurantId) return;
+
     const {
       name,
       address,
@@ -38,6 +67,32 @@ export const createBranch = async (req, res) => {
       });
     }
 
+    if (password.length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: "Password must contain at least 6 characters",
+      });
+    }
+
+    // Confirm the restaurant exists and is active.
+    const restaurant = await prisma.restaurant.findFirst({
+      where: {
+        id: restaurantId,
+        active: true,
+      },
+      select: {
+        id: true,
+      },
+    });
+
+    if (!restaurant) {
+      return res.status(403).json({
+        success: false,
+        message: "Restaurant is not active or does not exist",
+      });
+    }
+
+    // Usernames are globally unique in the existing database.
     const existingUser = await prisma.user.findUnique({
       where: {
         username: branchUsername,
@@ -56,6 +111,8 @@ export const createBranch = async (req, res) => {
     const result = await prisma.$transaction(async (tx) => {
       const branch = await tx.branch.create({
         data: {
+          id: randomUUID(),
+          restaurantId,
           name: branchName,
           address: branchAddress,
           phone: branchPhone,
@@ -70,6 +127,7 @@ export const createBranch = async (req, res) => {
           username: branchUsername,
           passwordHash,
           role: "BRANCH",
+          restaurantId,
           branchId: branch.id,
           active: true,
         },
@@ -102,7 +160,7 @@ export const createBranch = async (req, res) => {
     ) {
       return res.status(409).json({
         success: false,
-        message: "Username already exists",
+        message: "Username already exists or duplicate branch data",
       });
     }
 
@@ -113,32 +171,70 @@ export const createBranch = async (req, res) => {
   }
 };
 
-/**
- * Get All Branches
- */
+/*
+|--------------------------------------------------------------------------
+| GET ALL BRANCHES
+|--------------------------------------------------------------------------
+*/
+
 export const getBranches = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req, res);
+    if (!restaurantId) return;
+
+    // Only branches belonging to this restaurant.
     const branches = await prisma.branch.findMany({
-      include: {
-        user: {
-          select: {
-            id: true,
-            username: true,
-            role: true,
-            active: true,
-            createdAt: true
-          }
-        }
+      where: {
+        restaurantId,
       },
       orderBy: {
-        createdAt: "desc"
-      }
+        createdAt: "desc",
+      },
     });
+
+    const branchIds = branches.map((branch) => branch.id);
+
+    // Fetch only users belonging to this restaurant and its branches.
+    const users = branchIds.length
+      ? await prisma.user.findMany({
+        where: {
+          restaurantId,
+          branchId: {
+            in: branchIds,
+          },
+          role: "BRANCH",
+        },
+        select: {
+          id: true,
+          username: true,
+          role: true,
+          active: true,
+          createdAt: true,
+          branchId: true,
+        },
+      })
+      : [];
+
+    const userMap = new Map();
+
+    users.forEach((user) => {
+      if (!userMap.has(user.branchId)) {
+        userMap.set(user.branchId, []);
+      }
+
+      userMap.get(user.branchId).push(user);
+    });
+
+    const result = branches.map((branch) => ({
+      ...branch,
+      users: userMap.get(branch.id) || [],
+      user: userMap.get(branch.id)?.[0] || null,
+    }));
 
     return res.status(200).json({
       success: true,
       message: "Branches fetched successfully",
-      data: branches,
+      data: result,
     });
   } catch (error) {
     console.error("Get Branches Error:", error);
@@ -146,32 +242,27 @@ export const getBranches = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to fetch branches",
-      error: error.message,
     });
   }
 };
 
-/**
- * Get Branch By ID
- */
+/*
+|--------------------------------------------------------------------------
+| GET BRANCH BY ID
+|--------------------------------------------------------------------------
+*/
+
 export const getBranchById = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req, res);
+    if (!restaurantId) return;
+
     const { id } = req.params;
 
-    const branch = await prisma.branch.findUnique({
+    const branch = await prisma.branch.findFirst({
       where: {
         id,
-      },
-      include: {
-        users: {
-          select: {
-            id: true,
-            username: true,
-            role: true,
-            active: true,
-            createdAt: true,
-          },
-        },
+        restaurantId,
       },
     });
 
@@ -182,10 +273,28 @@ export const getBranchById = async (req, res) => {
       });
     }
 
+    const users = await prisma.user.findMany({
+      where: {
+        branchId: id,
+        restaurantId,
+        role: "BRANCH",
+      },
+      select: {
+        id: true,
+        username: true,
+        role: true,
+        active: true,
+        createdAt: true,
+      },
+    });
+
     return res.status(200).json({
       success: true,
       message: "Branch fetched successfully",
-      data: branch,
+      data: {
+        ...branch,
+        users,
+      },
     });
   } catch (error) {
     console.error("Get Branch Error:", error);
@@ -193,16 +302,21 @@ export const getBranchById = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to fetch branch",
-      error: error.message,
     });
   }
 };
 
-/**
- * Update Branch
- */
+/*
+|--------------------------------------------------------------------------
+| UPDATE BRANCH
+|--------------------------------------------------------------------------
+*/
+
 export const updateBranch = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req, res);
+    if (!restaurantId) return;
+
     const { id } = req.params;
 
     const {
@@ -213,9 +327,10 @@ export const updateBranch = async (req, res) => {
       gstNumber,
     } = req.body;
 
-    const existingBranch = await prisma.branch.findUnique({
+    const existingBranch = await prisma.branch.findFirst({
       where: {
         id,
+        restaurantId,
       },
     });
 
@@ -226,16 +341,58 @@ export const updateBranch = async (req, res) => {
       });
     }
 
-    const branch = await prisma.branch.update({
+    const updateData = {};
+
+    if (name !== undefined) {
+      const value = String(name).trim();
+
+      if (!value) {
+        return res.status(400).json({
+          success: false,
+          message: "Branch name cannot be empty",
+        });
+      }
+
+      updateData.name = value;
+    }
+
+    if (address !== undefined) {
+      const value = String(address).trim();
+
+      if (!value) {
+        return res.status(400).json({
+          success: false,
+          message: "Branch address cannot be empty",
+        });
+      }
+
+      updateData.address = value;
+    }
+
+    if (phone !== undefined) {
+      updateData.phone = String(phone).trim();
+    }
+
+    if (logo !== undefined) {
+      updateData.logo = logo || null;
+    }
+
+    if (gstNumber !== undefined) {
+      updateData.gstNumber = gstNumber || null;
+    }
+
+    await prisma.branch.updateMany({
       where: {
         id,
+        restaurantId,
       },
-      data: {
-        ...(name !== undefined && { name }),
-        ...(address !== undefined && { address }),
-        ...(logo !== undefined && { logo }),
-        ...(phone !== undefined && { phone }),
-        ...(gstNumber !== undefined && { gstNumber }),
+      data: updateData,
+    });
+
+    const branch = await prisma.branch.findFirst({
+      where: {
+        id,
+        restaurantId,
       },
     });
 
@@ -250,21 +407,27 @@ export const updateBranch = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to update branch",
-      error: error.message,
     });
   }
 };
 
-/**
- * Deactivate Branch
- */
+/*
+|--------------------------------------------------------------------------
+| DEACTIVATE BRANCH
+|--------------------------------------------------------------------------
+*/
+
 export const deleteBranch = async (req, res) => {
   try {
+    const restaurantId = getRestaurantId(req, res);
+    if (!restaurantId) return;
+
     const { id } = req.params;
 
-    const existingBranch = await prisma.branch.findUnique({
+    const existingBranch = await prisma.branch.findFirst({
       where: {
         id,
+        restaurantId,
       },
     });
 
@@ -275,24 +438,35 @@ export const deleteBranch = async (req, res) => {
       });
     }
 
-    const branch = await prisma.branch.update({
-      where: {
-        id,
-      },
-      data: {
-        active: false,
-      },
-    });
+    const branch = await prisma.$transaction(async (tx) => {
+      await tx.branch.updateMany({
+        where: {
+          id,
+          restaurantId,
+        },
+        data: {
+          active: false,
+        },
+      });
 
-    // Disable branch login user also
-    await prisma.user.updateMany({
-      where: {
-        branchId: id,
-        role: "BRANCH",
-      },
-      data: {
-        active: false,
-      },
+      // Disable only this restaurant's branch login users.
+      await tx.user.updateMany({
+        where: {
+          branchId: id,
+          restaurantId,
+          role: "BRANCH",
+        },
+        data: {
+          active: false,
+        },
+      });
+
+      return tx.branch.findFirst({
+        where: {
+          id,
+          restaurantId,
+        },
+      });
     });
 
     return res.status(200).json({
@@ -301,12 +475,11 @@ export const deleteBranch = async (req, res) => {
       data: branch,
     });
   } catch (error) {
-    console.error("Delete Branch Error:", error);
+    console.error("Deactivate Branch Error:", error);
 
     return res.status(500).json({
       success: false,
       message: "Failed to deactivate branch",
-      error: error.message,
     });
   }
 };

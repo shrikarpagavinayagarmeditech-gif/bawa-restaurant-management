@@ -6,13 +6,51 @@ import {
 
 const prisma = new PrismaClient();
 
+
+/*
+|--------------------------------------------------------------------------
+| VALIDATE AUTHENTICATED BRANCH ACCESS
+|--------------------------------------------------------------------------
+*/
+const getBranchContext = async (req, res) => {
+  const branchId = req.user?.branchId;
+  const restaurantId = req.user?.restaurantId;
+
+  if (!branchId || !restaurantId) {
+    res.status(403).json({
+      success: false,
+      message: "Branch or restaurant access not assigned",
+    });
+    return null;
+  }
+
+  const branch = await prisma.branch.findFirst({
+    where: {
+      id: branchId,
+      restaurantId,
+      active: true,
+    },
+  });
+
+  if (!branch) {
+    res.status(403).json({
+      success: false,
+      message: "Branch access denied or branch is inactive",
+    });
+    return null;
+  }
+
+  return { branchId, restaurantId };
+};
+
 // ============================================================
 // HELPER: Get Active Shift
 // ============================================================
 
-const getActiveShift = async () => {
+const getActiveShift = async (restaurantId) => {
   const shifts = await prisma.shift.findMany({
     where: {
+      restaurantId,
       active: true,
     },
     orderBy: {
@@ -20,46 +58,24 @@ const getActiveShift = async () => {
     },
   });
 
-  if (shifts.length === 0) {
-    return null;
-  }
+  if (shifts.length === 0) return null;
 
   const now = new Date();
-
-  const currentMinutes =
-    now.getHours() * 60 + now.getMinutes();
+  const currentMinutes = now.getHours() * 60 + now.getMinutes();
 
   for (const shift of shifts) {
-    const [startHour, startMinute] = shift.startTime
-      .split(":")
-      .map(Number);
+    const [startHour, startMinute] = shift.startTime.split(":").map(Number);
+    const [endHour, endMinute] = shift.endTime.split(":").map(Number);
 
-    const [endHour, endMinute] = shift.endTime
-      .split(":")
-      .map(Number);
+    const startMinutes = startHour * 60 + startMinute;
+    const endMinutes = endHour * 60 + endMinute;
 
-    const startMinutes =
-      startHour * 60 + startMinute;
-
-    const endMinutes =
-      endHour * 60 + endMinute;
-
-    // Normal shift
     if (startMinutes < endMinutes) {
-      if (
-        currentMinutes >= startMinutes &&
-        currentMinutes < endMinutes
-      ) {
+      if (currentMinutes >= startMinutes && currentMinutes < endMinutes) {
         return shift;
       }
-    }
-
-    // Overnight shift
-    else {
-      if (
-        currentMinutes >= startMinutes ||
-        currentMinutes < endMinutes
-      ) {
+    } else {
+      if (currentMinutes >= startMinutes || currentMinutes < endMinutes) {
         return shift;
       }
     }
@@ -77,46 +93,43 @@ const getActiveShift = async () => {
 
 const getEffectiveFoodRate = async (
   branchId,
+  restaurantId,
   foodItemId
 ) => {
-  const foodItem = await prisma.foodItem.findUnique({
+  const foodItem = await prisma.foodItem.findFirst({
     where: {
       id: foodItemId,
+      restaurantId,
+      active: true,
+      category: {
+        is: {
+          restaurantId,
+          active: true,
+        },
+      },
     },
-
     include: {
       category: true,
-
-      // IMPORTANT:
-      // Current Prisma schema relation name
-      // is branchFoodRates
       branchFoodRates: {
         where: {
           branchId,
+          branch: {
+            is: {
+              restaurantId,
+              active: true,
+            },
+          },
         },
       },
     },
   });
 
-  if (!foodItem) {
-    return null;
-  }
-
-  // Food inactive
-  if (!foodItem.active) {
-    return null;
-  }
-
-  // Category inactive
-  if (!foodItem.category || !foodItem.category.active) {
-    return null;
-  }
+  if (!foodItem) return null;
 
   const branchRate = foodItem.branchFoodRates[0];
 
   return {
     foodItem,
-
     rate: branchRate
       ? Number(branchRate.rate)
       : Number(foodItem.rate),
@@ -219,6 +232,7 @@ const validatePayment = (
 
 const prepareOrderItems = async (
   branchId,
+  restaurantId,
   items
 ) => {
   if (!Array.isArray(items) || items.length === 0) {
@@ -254,6 +268,7 @@ const prepareOrderItems = async (
     const foodData =
       await getEffectiveFoodRate(
         branchId,
+        restaurantId,
         foodItemId
       );
 
@@ -367,36 +382,15 @@ export const createDraftOrder = async (
   res
 ) => {
   try {
-    const branchId = req.user.branchId;
+    const context = await getBranchContext(req, res);
+    if (!context) return;
+
+    const { branchId, restaurantId } = context;
 
     const {
       items,
       discountAmount = 0,
     } = req.body;
-
-    if (!branchId) {
-      return res.status(403).json({
-        success: false,
-        message:
-          "Branch is not assigned to this user",
-      });
-    }
-
-    // Verify branch
-    const branch =
-      await prisma.branch.findUnique({
-        where: {
-          id: branchId,
-        },
-      });
-
-    if (!branch || !branch.active) {
-      return res.status(403).json({
-        success: false,
-        message:
-          "Branch is inactive or not found",
-      });
-    }
 
     // Prepare items
     let prepared;
@@ -405,6 +399,7 @@ export const createDraftOrder = async (
       prepared =
         await prepareOrderItems(
           branchId,
+          restaurantId,
           items
         );
     } catch (error) {
@@ -569,15 +564,10 @@ export const getDraftOrders = async (
   res
 ) => {
   try {
-    const branchId = req.user.branchId;
+    const context = await getBranchContext(req, res);
+    if (!context) return;
 
-    if (!branchId) {
-      return res.status(403).json({
-        success: false,
-        message:
-          "Branch is not assigned to this user",
-      });
-    }
+    const { branchId, restaurantId } = context;
 
     const drafts =
       await prisma.order.findMany({
@@ -814,15 +804,11 @@ export const getDraftOrders = async (
 
 export const getOrderById = async (req, res) => {
   try {
-    const branchId = req.user.branchId;
-    const { id } = req.params;
+    const context = await getBranchContext(req, res);
+    if (!context) return;
 
-    if (!branchId) {
-      return res.status(403).json({
-        success: false,
-        message: "Branch is not assigned to this user",
-      });
-    }
+    const { branchId, restaurantId } = context;
+    const { id } = req.params;
 
     const order = await prisma.order.findFirst({
       where: {
@@ -897,14 +883,10 @@ export const getOrderById = async (req, res) => {
 
 export const getOrders = async (req, res) => {
   try {
-    const branchId = req.user.branchId;
+    const context = await getBranchContext(req, res);
+    if (!context) return;
 
-    if (!branchId) {
-      return res.status(403).json({
-        success: false,
-        message: "Branch is not assigned to this user",
-      });
-    }
+    const { branchId, restaurantId } = context;
 
     const { status, from, to, invoiceNumber, holdNumber } =
       req.query;
@@ -1032,22 +1014,16 @@ export const updateDraftOrder = async (
   res
 ) => {
   try {
-    const branchId = req.user.branchId;
+    const context = await getBranchContext(req, res);
+    if (!context) return;
 
+    const { branchId, restaurantId } = context;
     const { id } = req.params;
 
     const {
       items,
       discountAmount = 0,
     } = req.body;
-
-    if (!branchId) {
-      return res.status(403).json({
-        success: false,
-        message:
-          "Branch is not assigned to this user",
-      });
-    }
 
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({
@@ -1087,6 +1063,7 @@ export const updateDraftOrder = async (
       prepared =
         await prepareOrderItems(
           branchId,
+          restaurantId,
           items
         );
     } catch (error) {
@@ -1255,8 +1232,10 @@ export const completeDraftOrder = async (
   res
 ) => {
   try {
-    const branchId = req.user.branchId;
+    const context = await getBranchContext(req, res);
+    if (!context) return;
 
+    const { branchId, restaurantId } = context;
     const { id } = req.params;
 
     const {
@@ -1264,14 +1243,6 @@ export const completeDraftOrder = async (
       cashAmount = 0,
       upiAmount = 0,
     } = req.body;
-
-    if (!branchId) {
-      return res.status(403).json({
-        success: false,
-        message:
-          "Branch is not assigned to this user",
-      });
-    }
 
     const existingOrder =
       await prisma.order.findFirst({
@@ -1314,7 +1285,7 @@ export const completeDraftOrder = async (
     // ========================================================
 
     const activeShift =
-      await getActiveShift();
+      await getActiveShift(restaurantId);
 
     if (!activeShift) {
       return res.status(400).json({
@@ -1495,21 +1466,15 @@ export const cancelDraftOrder = async (
   res
 ) => {
   try {
-    const branchId = req.user.branchId;
+    const context = await getBranchContext(req, res);
+    if (!context) return;
 
+    const { branchId } = context;
     const { id } = req.params;
 
     const {
       cancellationReason,
     } = req.body;
-
-    if (!branchId) {
-      return res.status(403).json({
-        success: false,
-        message:
-          "Branch is not assigned to this user",
-      });
-    }
 
     const existingOrder =
       await prisma.order.findFirst({

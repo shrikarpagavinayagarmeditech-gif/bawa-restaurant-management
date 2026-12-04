@@ -1,30 +1,38 @@
+﻿require("dotenv").config();
+
 const { PrismaClient } = require("@prisma/client");
 
 const prisma = new PrismaClient();
 
 async function main() {
-    console.log("Checking Prisma models...");
+    console.log("Checking Prisma Client...");
 
-    console.log("FoodItem:", typeof prisma.foodItem);
-    console.log("Category:", typeof prisma.category);
-    console.log("Branch:", typeof prisma.branch);
-    console.log("BranchFoodRate:", typeof prisma.branchFoodRate);
+    const models = [
+        "foodItem",
+        "category",
+        "branch",
+        "branchFoodRate"
+    ];
 
-    if (!prisma.foodItem) {
-        console.error("❌ FoodItem model is missing!");
-        return;
+    for (const model of models) {
+        const available = typeof prisma[model] !== "undefined";
+        console.log(`${model}: ${available ? "Available" : "Missing"}`);
+
+        if (!available) {
+            throw new Error(`Prisma model delegate missing: ${model}`);
+        }
     }
 
-    const foodItems = await prisma.foodItem.findMany({
-        take: 5,
-    });
+    await prisma.$connect();
+    await prisma.$queryRaw`SELECT 1`;
 
-    console.log("✅ Food items:", foodItems);
+    console.log("Prisma database connection successful.");
 }
 
 main()
     .catch((error) => {
-        console.error("❌ Prisma error:", error);
+        console.error("Prisma check failed:", error.message);
+        process.exitCode = 1;
     })
     .finally(async () => {
         await prisma.$disconnect();

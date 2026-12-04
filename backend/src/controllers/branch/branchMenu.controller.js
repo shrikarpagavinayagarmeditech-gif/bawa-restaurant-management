@@ -3,52 +3,71 @@ import { PrismaClient } from "@prisma/client";
 
 const prisma = new PrismaClient();
 
+/**
+ * Get menu belonging only to the authenticated user's
+ * active branch and restaurant.
+ */
 export const getBranchMenu = async (req, res) => {
   try {
-    // Logged-in user's branch
-    const branchId = req.user.branchId;
+    const branchId = req.user?.branchId;
+    const restaurantId = req.user?.restaurantId;
 
-    if (!branchId) {
+    if (!branchId || !restaurantId) {
       return res.status(403).json({
         success: false,
-        message: "Branch is not assigned to this user",
+        message: "Branch or restaurant access not assigned",
       });
     }
 
-    // Check branch
-    const branch = await prisma.branch.findUnique({
-      where: { id: branchId },
+    // Validate branch ownership and active status.
+    const branch = await prisma.branch.findFirst({
+      where: {
+        id: branchId,
+        restaurantId,
+        active: true,
+      },
+      select: {
+        id: true,
+        name: true,
+      },
     });
 
     if (!branch) {
-      return res.status(404).json({
-        success: false,
-        message: "Branch not found",
-      });
-    }
-
-    if (!branch.active) {
       return res.status(403).json({
         success: false,
-        message: "Branch is inactive",
+        message: "Branch access denied or branch is inactive",
       });
     }
 
-    // Fetch active items.
-    // Category remains alphabetical.
-    // Food items follow saved manual sortOrder.
+    // Fetch only active food items and categories
+    // belonging to the authenticated restaurant.
     const foodItems = await prisma.foodItem.findMany({
       where: {
+        restaurantId,
         active: true,
         category: {
-          active: true,
+          is: {
+            restaurantId,
+            active: true,
+          },
         },
       },
       include: {
-        category: true,
+        category: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
         branchFoodRates: {
           where: {
             branchId,
+            branch: {
+              is: {
+                restaurantId,
+                active: true,
+              },
+            },
           },
         },
       },
@@ -68,8 +87,7 @@ export const getBranchMenu = async (req, res) => {
     });
 
     const menu = foodItems.map((foodItem) => {
-      const branchRate = foodItem.branchFoodRates[0];
-
+      const branchRate = foodItem.branchFoodRates[0] ?? null;
       const defaultRate = Number(foodItem.rate);
 
       const effectiveRate = branchRate
@@ -87,7 +105,6 @@ export const getBranchMenu = async (req, res) => {
         },
 
         description: foodItem.description,
-
         defaultRate,
 
         branchRate: branchRate
@@ -95,9 +112,7 @@ export const getBranchMenu = async (req, res) => {
           : null,
 
         effectiveRate,
-
         hasOverride: Boolean(branchRate),
-
         active: foodItem.active,
       };
     });

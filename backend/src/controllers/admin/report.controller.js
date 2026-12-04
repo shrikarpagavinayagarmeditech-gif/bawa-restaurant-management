@@ -1,5 +1,81 @@
 import prisma from "../../models/prisma.js";
 
+
+
+/*
+|--------------------------------------------------------------------------
+| RESTAURANT TENANT SECURITY HELPERS
+|--------------------------------------------------------------------------
+*/
+
+const getRestaurantId = (req) => {
+  const restaurantId = req.user?.restaurantId;
+
+  console.log("REPORT AUTH USER:", {
+    id: req.user?.id,
+    username: req.user?.username,
+    role: req.user?.role,
+    restaurantId,
+    branchId: req.user?.branchId,
+  });
+
+  if (typeof restaurantId !== "string" || !restaurantId.trim()) {
+    return null;
+  }
+
+  return restaurantId.trim();
+};
+
+const requireRestaurantAccess = (req, res) => {
+  const restaurantId = getRestaurantId(req);
+
+  if (!restaurantId) {
+    res.status(403).json({
+      success: false,
+      message: "Restaurant access not assigned",
+    });
+
+    return null;
+  }
+
+  return restaurantId;
+};
+
+const validateRestaurantBranch = async (branchId, restaurantId) => {
+  if (typeof branchId !== "string" || !branchId.trim()) {
+    return null;
+  }
+
+  return prisma.branch.findFirst({
+    where: {
+      id: branchId.trim(),
+      restaurantId,
+    },
+    select: {
+      id: true,
+      name: true,
+      active: true,
+    },
+  });
+};
+
+const restaurantOrderFilter = (restaurantId) => ({
+  branch: {
+    is: {
+      restaurantId,
+    },
+  },
+});
+
+const restaurantExpenseFilter = (restaurantId) => ({
+  branch: {
+    is: {
+      restaurantId,
+    },
+  },
+});
+
+
 // ============================================================
 // DATE HELPERS
 // ============================================================
@@ -22,6 +98,10 @@ const getTodayRange = () => {
 
 export const getDashboardSummary = async (req, res) => {
   try {
+
+    const restaurantId = requireRestaurantAccess(req, res);
+    if (!restaurantId) return;
+
     const { start, end } = getTodayRange();
 
     // --------------------------------------------------------
@@ -30,6 +110,7 @@ export const getDashboardSummary = async (req, res) => {
 
     const branches = await prisma.branch.findMany({
       where: {
+        restaurantId,
         active: true,
       },
       orderBy: {
@@ -43,6 +124,7 @@ export const getDashboardSummary = async (req, res) => {
 
     const sales = await prisma.order.aggregate({
       where: {
+        ...restaurantOrderFilter(restaurantId),
         status: "COMPLETED",
         createdAt: {
           gte: start,
@@ -67,6 +149,7 @@ export const getDashboardSummary = async (req, res) => {
 
     const expenses = await prisma.expense.aggregate({
       where: {
+        ...restaurantExpenseFilter(restaurantId),
         date: {
           gte: start,
           lte: end,
@@ -214,14 +297,27 @@ export const getDashboardSummary = async (req, res) => {
 
 export const getFoodWiseReport = async (req, res) => {
   try {
+    const restaurantId = requireRestaurantAccess(req, res);
+    if (!restaurantId) return;
+
     const { branchId, from, to } = req.query;
 
     const where = {
+      ...restaurantOrderFilter(restaurantId),
       status: "COMPLETED",
     };
 
     if (branchId) {
-      where.branchId = branchId;
+      const branch = await validateRestaurantBranch(branchId, restaurantId);
+
+      if (!branch) {
+        return res.status(404).json({
+          success: false,
+          message: "Branch not found in your restaurant",
+        });
+      }
+
+      where.branchId = branch.id;
     }
 
     if (from || to) {
@@ -316,9 +412,13 @@ export const getFoodWiseReport = async (req, res) => {
 
 export const getShiftWiseReport = async (req, res) => {
   try {
+    const restaurantId = requireRestaurantAccess(req, res);
+    if (!restaurantId) return;
+
     const { branchId, from, to } = req.query;
 
     const where = {
+      ...restaurantOrderFilter(restaurantId),
       status: "COMPLETED",
       shiftId: {
         not: null,
@@ -326,7 +426,16 @@ export const getShiftWiseReport = async (req, res) => {
     };
 
     if (branchId) {
-      where.branchId = branchId;
+      const branch = await validateRestaurantBranch(branchId, restaurantId);
+
+      if (!branch) {
+        return res.status(404).json({
+          success: false,
+          message: "Branch not found in your restaurant",
+        });
+      }
+
+      where.branchId = branch.id;
     }
 
     if (from || to) {
@@ -412,17 +521,32 @@ export const getShiftWiseReport = async (req, res) => {
 
 export const getDayWiseReport = async (req, res) => {
   try {
+    const restaurantId = requireRestaurantAccess(req, res);
+    if (!restaurantId) return;
+
     const { branchId, from, to } = req.query;
 
     const orderWhere = {
+      ...restaurantOrderFilter(restaurantId),
       status: "COMPLETED",
     };
 
-    const expenseWhere = {};
+    const expenseWhere = {
+      ...restaurantExpenseFilter(restaurantId),
+    };
 
     if (branchId) {
-      orderWhere.branchId = branchId;
-      expenseWhere.branchId = branchId;
+      const branch = await validateRestaurantBranch(branchId, restaurantId);
+
+      if (!branch) {
+        return res.status(404).json({
+          success: false,
+          message: "Branch not found in your restaurant",
+        });
+      }
+
+      orderWhere.branchId = branch.id;
+      expenseWhere.branchId = branch.id;
     }
 
     if (from || to) {
@@ -560,6 +684,9 @@ export const getDayWiseReport = async (req, res) => {
 
 export const getCustomDateReport = async (req, res) => {
   try {
+    const restaurantId = requireRestaurantAccess(req, res);
+    if (!restaurantId) return;
+
     const { branchId, from, to } = req.query;
 
     if (!from || !to) {
@@ -570,6 +697,7 @@ export const getCustomDateReport = async (req, res) => {
     }
 
     const orderWhere = {
+      ...restaurantOrderFilter(restaurantId),
       status: "COMPLETED",
       completedAt: {
         gte: new Date(`${from}T00:00:00`),
@@ -578,6 +706,7 @@ export const getCustomDateReport = async (req, res) => {
     };
 
     const expenseWhere = {
+      ...restaurantExpenseFilter(restaurantId),
       date: {
         gte: new Date(`${from}T00:00:00`),
         lte: new Date(`${to}T23:59:59.999`),
@@ -585,8 +714,17 @@ export const getCustomDateReport = async (req, res) => {
     };
 
     if (branchId) {
-      orderWhere.branchId = branchId;
-      expenseWhere.branchId = branchId;
+      const branch = await validateRestaurantBranch(branchId, restaurantId);
+
+      if (!branch) {
+        return res.status(404).json({
+          success: false,
+          message: "Branch not found in your restaurant",
+        });
+      }
+
+      orderWhere.branchId = branch.id;
+      expenseWhere.branchId = branch.id;
     }
 
     const sales = await prisma.order.aggregate({
@@ -673,6 +811,9 @@ export const getCustomDateReport = async (req, res) => {
 
 export const getGstWiseReport = async (req, res) => {
   try {
+    const restaurantId = requireRestaurantAccess(req, res);
+    if (!restaurantId) return;
+
     const { branchId, from, to } = req.query;
 
     // ------------------------------------------------------------
@@ -716,22 +857,15 @@ export const getGstWiseReport = async (req, res) => {
     // VALIDATE SELECTED BRANCH
     // ------------------------------------------------------------
 
-    if (branchId) {
-      const branch = await prisma.branch.findUnique({
-        where: {
-          id: branchId,
-        },
-        select: {
-          id: true,
-          name: true,
-          active: true,
-        },
-      });
+    let selectedBranch = null;
 
-      if (!branch) {
+    if (branchId) {
+      selectedBranch = await validateRestaurantBranch(branchId, restaurantId);
+
+      if (!selectedBranch) {
         return res.status(404).json({
           success: false,
-          message: "Selected branch not found.",
+          message: "Selected branch not found in your restaurant.",
         });
       }
     }
@@ -741,13 +875,14 @@ export const getGstWiseReport = async (req, res) => {
     // ------------------------------------------------------------
 
     const where = {
+      ...restaurantOrderFilter(restaurantId),
       status: "COMPLETED",
     };
 
     // All branches when branchId is not provided.
     // Selected branch only when branchId is provided.
-    if (branchId) {
-      where.branchId = branchId;
+    if (selectedBranch) {
+      where.branchId = selectedBranch.id;
     }
 
     // ------------------------------------------------------------
@@ -868,6 +1003,9 @@ export const getGstWiseReport = async (req, res) => {
 
 export const getBranchWiseReport = async (req, res) => {
   try {
+    const restaurantId = requireRestaurantAccess(req, res);
+    if (!restaurantId) return;
+
     const { branchId, from, to } = req.query;
 
     const isValidDate = (value) => {
@@ -898,29 +1036,37 @@ export const getBranchWiseReport = async (req, res) => {
     let selectedBranchId = null;
 
     if (branchId) {
-      selectedBranchId = Number(branchId);
+      selectedBranchId = branchId.trim();
 
-      if (!Number.isInteger(selectedBranchId) || selectedBranchId <= 0) {
+      if (!selectedBranchId) {
         return res.status(400).json({
           success: false,
           message: "Invalid branch ID.",
         });
       }
 
-      const branch = await prisma.branch.findUnique({
-        where: { id: selectedBranchId },
-      });
+      const branch = await validateRestaurantBranch(
+        selectedBranchId,
+        restaurantId
+      );
 
       if (!branch) {
         return res.status(404).json({
           success: false,
-          message: "Branch not found.",
+          message: "Branch not found in your restaurant.",
         });
       }
+
+      selectedBranchId = branch.id;
     }
 
-    const orderWhere = { status: "COMPLETED" };
-    const expenseWhere = {};
+    const orderWhere = {
+      ...restaurantOrderFilter(restaurantId),
+      status: "COMPLETED",
+    };
+    const expenseWhere = {
+      ...restaurantExpenseFilter(restaurantId),
+    };
 
     if (selectedBranchId) {
       orderWhere.branchId = selectedBranchId;
@@ -941,7 +1087,9 @@ export const getBranchWiseReport = async (req, res) => {
     }
 
     const branches = await prisma.branch.findMany({
-      where: selectedBranchId ? { id: selectedBranchId } : {},
+      where: selectedBranchId
+        ? { id: selectedBranchId, restaurantId }
+        : { restaurantId },
       orderBy: { name: "asc" },
     });
 
@@ -1048,6 +1196,9 @@ export const getBranchWiseReport = async (req, res) => {
 
 export const getBranchComparisonReport = async (req, res) => {
   try {
+    const restaurantId = requireRestaurantAccess(req, res);
+    if (!restaurantId) return;
+
     const { from, to } = req.query;
 
     const isValidDate = (value) => {
@@ -1076,8 +1227,13 @@ export const getBranchComparisonReport = async (req, res) => {
       });
     }
 
-    const orderWhere = { status: "COMPLETED" };
-    const expenseWhere = {};
+    const orderWhere = {
+      ...restaurantOrderFilter(restaurantId),
+      status: "COMPLETED",
+    };
+    const expenseWhere = {
+      ...restaurantExpenseFilter(restaurantId),
+    };
 
     if (from || to) {
       const start = from
@@ -1093,6 +1249,7 @@ export const getBranchComparisonReport = async (req, res) => {
     }
 
     const branches = await prisma.branch.findMany({
+      where: { restaurantId },
       orderBy: { name: "asc" },
     });
 
